@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "top-chat",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "top-chats-db",
+      "database_id": "d994b3e8-a3ac-4b90-9a79-99ca5fa6b8d9"
+    }
+  ]
+}
