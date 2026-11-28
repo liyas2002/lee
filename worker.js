@@ -3375,6 +3375,70 @@ body::before {
 .profile-comment-delete{border:0;background:transparent;color:#a8aabb;font-size:20px;cursor:pointer}
 .profile-no-comments,.profile-signin-hint{padding:10px 0}
 @media(max-width:480px){.profile-card{padding:16px!important}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.profile-footer-grid{grid-template-columns:1fr}.profile-stat{padding:10px}.profile-stat-copy strong{font-size:15px}}
+/* Compact profile overview: keep the full summary visible without a long modal scroll. */
+.profile-modal{padding:8px}
+.profile-card{width:min(740px,calc(100vw - 20px));max-height:calc(100dvh - 16px);padding:15px!important;border-radius:22px;overflow-y:auto}
+.profile-close{top:10px;right:10px}
+.profile-head{gap:12px;margin:8px 34px 12px 0;padding-bottom:12px}
+.profile-avatar-wrap,.profile-head img{width:64px;height:64px}
+.profile-avatar-wrap{flex-basis:64px}
+.profile-identity strong{font-size:clamp(18px,3vw,23px)}
+.profile-rank-line,.profile-role{font-size:11px}
+.profile-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}
+.profile-stat{min-height:62px;padding:8px 10px;gap:8px;border-radius:13px}
+.profile-stat-icon{flex-basis:27px;width:27px;height:27px}
+.profile-stat-icon svg{width:23px;height:23px}
+.profile-stat-copy small{font-size:9px;letter-spacing:.4px}
+.profile-stat-copy strong{font-size:15px;margin-top:3px}
+.profile-section,.profile-panel{margin-top:8px;padding:10px;border-radius:14px}
+.profile-section-head{padding:3px 4px 8px;font-size:12px}
+.profile-section-head svg{width:18px;height:18px}
+.profile-detail-grid{padding:7px 2px}
+.profile-detail{gap:6px;padding:5px 7px}
+.profile-detail svg{flex-basis:20px;width:20px;height:20px}
+.profile-detail span{font-size:9px}
+.profile-detail strong{font-size:13px;margin-top:2px}
+.profile-footer-grid{gap:7px;margin-top:7px}
+.profile-footer-item{gap:7px;padding:6px 4px}
+.profile-footer-item svg{flex-basis:22px;width:22px;height:22px}
+.profile-footer-item small{font-size:9px}
+.profile-footer-item strong{font-size:11px;margin-top:2px;overflow-wrap:anywhere}
+.profile-panel-heading{gap:8px}
+.profile-panel-title{font-size:11px}
+.profile-muted{font-size:10px;margin-top:3px}
+.profile-like-button,.profile-comment-form button{padding:7px 10px;font-size:11px}
+.profile-comment-form{margin:8px 0}
+.profile-comment-form input{padding:8px 10px;font-size:12px}
+.profile-comments{gap:5px;margin-top:7px;max-height:112px;overflow-y:auto;padding-right:2px}
+.profile-comment{padding:7px 9px;border-radius:9px}
+.profile-comment-meta strong{font-size:10px}
+.profile-comment-meta span{font-size:9px}
+.profile-comment p{font-size:11px;line-height:1.35;margin-top:3px}
+.profile-no-comments,.profile-signin-hint{padding:5px 0}
+@media(max-width:520px){
+  .profile-card{width:calc(100vw - 14px);max-height:calc(100dvh - 12px);padding:12px!important;border-radius:18px}
+  .profile-head{margin:5px 30px 9px 0;gap:9px;padding-bottom:9px}
+  .profile-avatar-wrap,.profile-head img{width:54px;height:54px}
+  .profile-avatar-wrap{flex-basis:54px}
+  .profile-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}
+  .profile-stat{min-height:54px;padding:7px 8px;gap:6px}
+  .profile-stat-icon{flex-basis:23px;width:23px;height:23px}
+  .profile-stat-icon svg{width:20px;height:20px}
+  .profile-stat-copy small{font-size:8px}
+  .profile-stat-copy strong{font-size:14px}
+  .profile-detail-grid{grid-template-columns:repeat(3,minmax(0,1fr));padding:5px 0}
+  .profile-detail{display:block;text-align:center;padding:5px 2px}
+  .profile-detail svg{width:17px;height:17px;margin:0 auto 3px}
+  .profile-detail span{font-size:8px;white-space:normal}
+  .profile-detail strong{font-size:12px}
+  .profile-footer-grid{grid-template-columns:1fr 1fr;gap:4px}
+  .profile-footer-item{align-items:flex-start}
+  .profile-footer-item svg{flex-basis:18px;width:18px;height:18px}
+  .profile-footer-item small{font-size:8px}
+  .profile-footer-item strong{font-size:10px}
+  .profile-comments{max-height:92px}
+}
+
 </style>
 </head>
 <body>
