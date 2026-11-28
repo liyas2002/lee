@@ -1,0 +1,3372 @@
+const DEFAULT_VIDEO_ID = "twa9j-hqCCE";
+const DEFAULT_CHANNEL_ID = "UCIRuFXg9R--XwttUg4zfw_w";
+const OAUTH_REDIRECT_URI =
+  "https://top-chat.liyasmuhammedmvuae.workers.dev/oauth/callback";
+const BLOCKED_USERS = new Set([
+  "emlee.y",
+  "streamelements",
+  "nightbot",
+  "streamlabs",
+  "liysmv",
+  "liyaasmv"
+]);
+
+// 1. മോഡറേറ്റർ സിങ്ക് സമയം 30 മിനിറ്റായി കൂട്ടി ക്വാട്ട ലാഭിക്കുന്നു
+const MOD_SYNC_INTERVAL_MS = 600000; // 10 minutes
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    try {
+      /* =====================================================
+         OAUTH START
+      ===================================================== */
+      if (
+        url.pathname === "/oauth/start" &&
+        request.method === "GET"
+      ) {
+        const key = url.searchParams.get("key") || "";
+        if (!env.ADMIN_KEY || key !== env.ADMIN_KEY) {
+          return new Response("unauthorized", {
+            status: 401
+          });
+        }
+        return await startYouTubeOAuth(env);
+      }
+      /* =====================================================
+         OAUTH CALLBACK
+      ===================================================== */
+      if (
+        url.pathname === "/oauth/callback" &&
+        request.method === "GET"
+      ) {
+        return await handleYouTubeOAuthCallback(
+          request,
+          env
+        );
+      }
+      /* =====================================================
+         VIEWER YOUTUBE LOGIN (separate from channel-owner bot OAuth)
+      ===================================================== */
+      if (url.pathname === "/viewer/oauth/start" && request.method === "GET") {
+        return await startViewerOAuth(request, env);
+      }
+      if (url.pathname === "/viewer/oauth/callback" && request.method === "GET") {
+        return await handleViewerOAuthCallback(request, env);
+      }
+      if (url.pathname === "/api/me" && request.method === "GET") {
+        const viewer = await getViewerSession(request, env);
+        if (!viewer) return json({ authenticated: false }, 401);
+        const dashboard = await getDashboard(env);
+        const profile = (dashboard.users || []).find(user => user.channelId === viewer.channel_id) || null;
+        return json({
+          authenticated: true,
+          viewer: { channelId: viewer.channel_id, username: viewer.username },
+          profile
+        });
+      }
+      if (url.pathname === "/api/logout" && request.method === "POST") {
+        await revokeViewerSession(request, env);
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: {
+            "content-type": "application/json; charset=UTF-8",
+            "cache-control": "no-store",
+            "set-cookie": "topchat_viewer_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+          }
+        });
+      }
+      /* =====================================================
+         DASHBOARD JAVASCRIPT
+      ===================================================== */
+      if (url.pathname === "/dashboard.js" && request.method === "GET") {
+        return new Response(DASHBOARD_JS, {
+          headers: {
+            "content-type": "application/javascript; charset=UTF-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff"
+          }
+        });
+      }
+      /* =====================================================
+         DASHBOARD
+      ===================================================== */
+      if (
+        url.pathname === "/" ||
+        url.pathname === "/index.html"
+      ) {
+        const page = DASHBOARD_HTML.replace(
+          '<script src="/dashboard.js" defer></script>',
+          '<script>\n' + DASHBOARD_JS + '\n</script>'
+        );
+        return new Response(page, {
+          headers: {
+            "content-type": "text/html; charset=UTF-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff"
+          }
+        });
+      }
+      /* =====================================================
+         PUBLIC DATA
+      ===================================================== */
+      if (url.pathname === "/api/data") {
+        // A page request is the collection trigger; no Cron Trigger is required.
+        // The cooldown inside maybeCollectChat limits YouTube API usage.
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(
+            maybeCollectChat(env).catch(error =>
+              console.error("Background chat collection failed", error)
+            )
+          );
+        } else {
+          await maybeCollectChat(env);
+        }
+        return json(await getDashboard(env));
+      }
+      /* =====================================================
+         LIVE MESSAGE MODERATION BRIDGE (Apps Script -> Worker)
+      ===================================================== */
+      if (url.pathname === "/api/moderate" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        if (!env.EMLEE_API_TOKEN || String(body.token || "") !== String(env.EMLEE_API_TOKEN)) {
+          return json({ ok: false, error: "unauthorized" }, 401);
+        }
+        const liveChatId = String(body.liveChatId || "").trim();
+        const messageId = String(body.messageId || "").trim();
+        const channelId = String(body.channelId || "").trim();
+        const username = String(body.username || "Viewer").trim().replace(/^@+/, "");
+        const text = String(body.text || "").trim();
+        if (!liveChatId || !messageId || !channelId || !text) {
+          return json({ ok: false, error: "liveChatId, messageId, channelId and text are required" }, 400);
+        }
+        const moderated = await applyBadWordModeration(
+          env, liveChatId, { id: messageId }, channelId, username,
+          String(body.profileImageUrl || ""), text
+        );
+        return json({ ok: true, moderated: !!moderated });
+      }
+      /* =====================================================
+         VIEWER SEARCH / PROFILE
+      ===================================================== */
+      if (url.pathname === "/api/search" && request.method === "GET") {
+        const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
+        if (!q) return json({ users: [] });
+        const data = await getDashboard(env);
+        return json({ users: (data.users || []).filter(user =>
+          String(user.username || "").toLowerCase().includes(q)
+        ).slice(0, 20) });
+      }
+      if (url.pathname === "/api/profile" && request.method === "GET") {
+        const q = String(url.searchParams.get("username") || "").trim().toLowerCase();
+        const data = await getDashboard(env);
+        const user = (data.users || []).find(item =>
+          String(item.username || "").toLowerCase() === q
+        );
+        return user ? json({ user }) : json({ error: "viewer not found" }, 404);
+      }
+      /* =====================================================
+         ADMIN MANUAL MODERATOR CONTROL
+      ===================================================== */
+      if (url.pathname === "/api/moderators/manual" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        if (!env.ADMIN_KEY || String(body.key || "") !== String(env.ADMIN_KEY)) {
+          return json({ ok: false, error: "unauthorized" }, 401);
+        }
+        const action = String(body.action || "").toLowerCase();
+        const channelId = String(body.channelId || "").trim();
+        const username = String(body.username || "").trim().replace(/^@+/, "");
+        const givenBy = String(body.givenBy || "admin").trim().slice(0, 80);
+        if (!["mod", "unmod"].includes(action) || !channelId || !username) {
+          return json({ ok: false, error: "action, channelId and username are required" }, 400);
+        }
+        if (isBlockedUser(username)) {
+          return json({ ok: false, error: "blocked users cannot be moderators" }, 400);
+        }
+        const state = await env.DB.prepare(
+          "SELECT live_chat_id FROM stream_state WHERE id = 1"
+        ).first();
+        if (!state?.live_chat_id) {
+          return json({ ok: false, error: "no active live chat is available" }, 409);
+        }
+        await env.DB.prepare(`
+          INSERT OR REPLACE INTO mod_overrides
+            (channel_id, username, mode, given_by, updated_at)
+          VALUES (?, ?, ?, ?, datetime('now'))
+        `).bind(channelId, username, action === "mod" ? "force_add" : "force_remove", givenBy).run();
+
+        await syncModerators(env, state.live_chat_id);
+        const actual = await env.DB.prepare(`
+          SELECT channel_id, username, youtube_moderator_id
+          FROM live_moderators WHERE channel_id = ? AND live_chat_id = ?
+        `).bind(channelId, state.live_chat_id).first();
+        const success = action === "mod" ? !!actual : !actual;
+        return json({
+          ok: success,
+          action,
+          username,
+          moderator: !!actual,
+          message: success ? "moderator status updated" : "youtube did not confirm the requested change"
+        }, success ? 200 : 502);
+      }
+      /* =====================================================
+         PUBLIC MODERATOR DATA
+      ===================================================== */
+      if (
+        url.pathname === "/api/moderators" &&
+        request.method === "GET"
+      ) {
+        return json(
+          await getModerators(env)
+        );
+      }
+      return json(
+        { error: "not found" },
+        404
+      );
+    } catch (error) {
+      console.error(error);
+      return json({
+        error:
+          error?.message ||
+          "server error"
+      }, 500);
+    }
+  }
+};
+
+/* =========================================================
+   VIEWER AUTH HELPERS
+   Viewer identity OAuth is deliberately separate from owner bot OAuth.
+========================================================= */
+const VIEWER_SESSION_DAYS = 90;
+const VIEWER_SESSION_COOKIE = "topchat_viewer_session";
+async function ensureViewerAuthTables(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS viewer_oauth_states (
+    state TEXT PRIMARY KEY,
+    code_verifier TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS viewer_sessions (
+    token_hash TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_viewer_sessions_expiry ON viewer_sessions(expires_at)`).run();
+}
+function base64Url(bytes) {
+  let binary = "";
+  for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+async function sha256Text(value) {
+  return await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+}
+async function hashViewerToken(value) {
+  return base64Url(await sha256Text(value));
+}
+function readCookie(request, name) {
+  const cookie = request.headers.get("Cookie") || "";
+  for (const part of cookie.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return "";
+}
+async function startViewerOAuth(request, env) {
+  if (!env.YOUTUBE_OAUTH_CLIENT_ID || !env.YOUTUBE_OAUTH_CLIENT_SECRET) {
+    return new Response("Viewer login is not configured: add the existing Google OAuth client ID and secret as Worker secrets.", { status: 503 });
+  }
+  await ensureViewerAuthTables(env);
+  const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = base64Url(await sha256Text(verifier));
+  await env.DB.prepare("DELETE FROM viewer_oauth_states WHERE created_at < ?").bind(Date.now() - 10 * 60 * 1000).run();
+  await env.DB.prepare("INSERT INTO viewer_oauth_states (state, code_verifier, created_at) VALUES (?, ?, ?)").bind(state, verifier, Date.now()).run();
+  const redirectUri = new URL("/viewer/oauth/callback", request.url).toString();
+  const params = new URLSearchParams({
+    client_id: env.YOUTUBE_OAUTH_CLIENT_ID,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "openid https://www.googleapis.com/auth/youtube.readonly",
+    include_granted_scopes: "true",
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    prompt: "select_account"
+  });
+  return Response.redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params.toString(), 302);
+}
+async function handleViewerOAuthCallback(request, env) {
+  await ensureViewerAuthTables(env);
+  const url = new URL(request.url);
+  const oauthError = url.searchParams.get("error");
+  if (oauthError) return new Response("YouTube login was cancelled: " + escapeHtml(oauthError), { status: 400, headers: { "content-type": "text/plain; charset=UTF-8" } });
+  const code = url.searchParams.get("code") || "";
+  const state = url.searchParams.get("state") || "";
+  if (!code || !state) return new Response("Missing Google OAuth code or state.", { status: 400 });
+  const saved = await env.DB.prepare("SELECT code_verifier, created_at FROM viewer_oauth_states WHERE state = ?").bind(state).first();
+  await env.DB.prepare("DELETE FROM viewer_oauth_states WHERE state = ?").bind(state).run();
+  if (!saved || Date.now() - Number(saved.created_at) > 10 * 60 * 1000) return new Response("Login session expired. Please try again.", { status: 400 });
+  const redirectUri = new URL("/viewer/oauth/callback", request.url).toString();
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: env.YOUTUBE_OAUTH_CLIENT_ID,
+      client_secret: env.YOUTUBE_OAUTH_CLIENT_SECRET,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+      code_verifier: saved.code_verifier
+    })
+  });
+  const tokenData = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokenData.access_token) {
+    console.error("Viewer OAuth token exchange failed", tokenResponse.status, tokenData.error || "unknown error");
+    return new Response("YouTube login failed. Please try again.", { status: 502 });
+  }
+  const channelResponse = await fetch("https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true", {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` }
+  });
+  const channelData = await channelResponse.json().catch(() => ({}));
+  const channel = channelData?.items?.[0];
+  if (!channel?.id) {
+    return new Response("This Google account does not have an accessible YouTube channel. Create or select a YouTube channel and try again.", { status: 403 });
+  }
+  const username = String(channel.snippet?.title || channel.snippet?.customUrl || "YouTube viewer").trim().slice(0, 100);
+  const rawSession = base64Url(crypto.getRandomValues(new Uint8Array(48)));
+  const now = Date.now();
+  const expiresAt = now + VIEWER_SESSION_DAYS * 24 * 60 * 60 * 1000;
+  await env.DB.prepare("DELETE FROM viewer_sessions WHERE expires_at <= ?").bind(now).run();
+  await env.DB.prepare("INSERT INTO viewer_sessions (token_hash, channel_id, username, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(await hashViewerToken(rawSession), channel.id, username, now, expiresAt).run();
+  return new Response(null, {
+    status: 302,
+    headers: {
+      "location": new URL("/", request.url).toString(),
+      "cache-control": "no-store",
+      "set-cookie": `${VIEWER_SESSION_COOKIE}=${encodeURIComponent(rawSession)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${VIEWER_SESSION_DAYS * 24 * 60 * 60}`
+    }
+  });
+}
+async function getViewerSession(request, env) {
+  const raw = readCookie(request, VIEWER_SESSION_COOKIE);
+  if (!raw) return null;
+  await ensureViewerAuthTables(env);
+  const row = await env.DB.prepare(`SELECT channel_id, username, expires_at FROM viewer_sessions WHERE token_hash = ?`).bind(await hashViewerToken(raw)).first();
+  if (!row || Number(row.expires_at) <= Date.now()) {
+    if (row) await env.DB.prepare("DELETE FROM viewer_sessions WHERE token_hash = ?").bind(await hashViewerToken(raw)).run();
+    return null;
+  }
+  return row;
+}
+async function revokeViewerSession(request, env) {
+  const raw = readCookie(request, VIEWER_SESSION_COOKIE);
+  if (!raw) return;
+  await ensureViewerAuthTables(env);
+  await env.DB.prepare("DELETE FROM viewer_sessions WHERE token_hash = ?").bind(await hashViewerToken(raw)).run();
+}
+
+/* =========================================================
+   BASIC HELPERS
+========================================================= */
+function json(data, status = 200) {
+  return new Response(
+    JSON.stringify(data),
+    {
+      status,
+      headers: {
+        "content-type":
+          "application/json; charset=UTF-8",
+        "cache-control": "no-store"
+      }
+    }
+  );
+}
+function normalizeUsername(username) {
+  return String(username || "")
+    .trim()
+    .toLowerCase();
+}
+function isBlockedUser(username) {
+  return BLOCKED_USERS.has(
+    normalizeUsername(username)
+  );
+}
+function getVideoId(env) {
+  return (
+    env.YOUTUBE_VIDEO_ID ||
+    DEFAULT_VIDEO_ID
+  );
+}
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+/* =========================================================
+   OAUTH
+========================================================= */
+async function startYouTubeOAuth(env) {
+  const state =
+    crypto.randomUUID();
+  await env.DB
+    .prepare(`
+      INSERT OR REPLACE INTO oauth_state
+      (
+        id,
+        state,
+        created_at
+      )
+      VALUES (
+        1,
+        ?,
+        ?
+      )
+    `)
+    .bind(
+      state,
+      Date.now()
+    )
+    .run();
+  const params =
+    new URLSearchParams({
+      client_id:
+        env.YOUTUBE_OAUTH_CLIENT_ID,
+      redirect_uri:
+        OAUTH_REDIRECT_URI,
+      response_type:
+        "code",
+      scope:
+        "https://www.googleapis.com/auth/youtube.force-ssl",
+      access_type:
+        "offline",
+      prompt:
+        "consent",
+      state
+    });
+  return Response.redirect(
+    "https://accounts.google.com/o/oauth2/v2/auth?" +
+      params.toString(),
+    302
+  );
+}
+async function handleYouTubeOAuthCallback(
+  request,
+  env
+) {
+  const url =
+    new URL(request.url);
+  const code =
+    url.searchParams.get("code");
+  const state =
+    url.searchParams.get("state");
+  const oauthError =
+    url.searchParams.get("error");
+  if (oauthError) {
+    return new Response(
+      `
+      <html>
+      <body style="
+        background:#08090d;
+        color:white;
+        font-family:Arial;
+        padding:40px;
+      ">
+      <h2>oauth cancelled</h2>
+      <p>${escapeHtml(oauthError)}</p>
+      </body>
+      </html>
+      `,
+      {
+        headers: {
+          "content-type":
+            "text/html; charset=UTF-8"
+        }
+      }
+    );
+  }
+  if (!code || !state) {
+    return new Response(
+      "missing oauth code or state",
+      {
+        status: 400
+      }
+    );
+  }
+  const savedState =
+    await env.DB
+      .prepare(`
+        SELECT
+          state,
+          created_at
+        FROM oauth_state
+        WHERE id = 1
+      `)
+      .first();
+  if (
+    !savedState ||
+    savedState.state !== state
+  ) {
+    return new Response(
+      "invalid oauth state",
+      {
+        status: 400
+      }
+    );
+  }
+  await env.DB
+    .prepare(`
+      DELETE FROM oauth_state
+      WHERE id = 1
+    `)
+    .run();
+  const body =
+    new URLSearchParams({
+      code,
+      client_id:
+        env.YOUTUBE_OAUTH_CLIENT_ID,
+      client_secret:
+        env.YOUTUBE_OAUTH_CLIENT_SECRET,
+      redirect_uri:
+        OAUTH_REDIRECT_URI,
+      grant_type:
+        "authorization_code"
+    });
+  const tokenResponse =
+    await fetch(
+      "https://oauth2.googleapis.com/token",
+      {
+        method: "POST",
+        headers: {
+          "content-type":
+            "application/x-www-form-urlencoded"
+        },
+        body
+      }
+    );
+  const tokenData =
+    await tokenResponse.json();
+  if (
+    !tokenResponse.ok ||
+    !tokenData.refresh_token
+  ) {
+    return new Response(
+      `
+      <h2>oauth failed</h2>
+      <pre>${escapeHtml(
+        JSON.stringify(
+          tokenData,
+          null,
+          2
+        )
+      )}</pre>
+      `,
+      {
+        status: 400,
+        headers: {
+          "content-type":
+            "text/html; charset=UTF-8"
+        }
+      }
+    );
+  }
+  const accessToken =
+    tokenData.access_token || "";
+  /* ---------------------------------------------------------
+     VERIFY CORRECT YOUTUBE CHANNEL
+  --------------------------------------------------------- */
+  const channelResponse =
+    await fetch(
+      "https://www.googleapis.com/youtube/v3/channels" +
+        "?part=id&mine=true",
+      {
+        headers: {
+          Authorization:
+            `Bearer ${accessToken}`
+        }
+      }
+    );
+  const channelData =
+    await channelResponse.json();
+  const connectedChannelId =
+    channelData?.items?.[0]?.id ||
+    "";
+  if (
+    connectedChannelId !==
+    DEFAULT_CHANNEL_ID
+  ) {
+    return new Response(
+      `
+      <html>
+      <body style="
+        background:#08090d;
+        color:white;
+        font-family:Arial;
+        padding:40px;
+      ">
+      <h2>wrong youtube account</h2>
+      <p>
+        connect the youtube account that owns
+        the target channel.
+      </p>
+      <p>
+        connected channel:
+        ${escapeHtml(
+          connectedChannelId ||
+          "unknown"
+        )}
+      </p>
+      </body>
+      </html>
+      `,
+      {
+        status: 403,
+        headers: {
+          "content-type":
+            "text/html; charset=UTF-8"
+        }
+      }
+    );
+  }
+  const expiresAt =
+    Date.now() +
+    Number(
+      tokenData.expires_in || 3600
+    ) *
+      1000;
+  await env.DB
+    .prepare(`
+      INSERT OR REPLACE INTO oauth_tokens
+      (
+        id,
+        access_token,
+        refresh_token,
+        expires_at,
+        updated_at
+      )
+      VALUES (
+        1,
+        ?,
+        ?,
+        ?,
+        datetime('now')
+      )
+    `)
+    .bind(
+      accessToken,
+      tokenData.refresh_token,
+      expiresAt
+    )
+    .run();
+  return new Response(
+    `
+    <!doctype html>
+    <html>
+    <head>
+      <meta
+        name="viewport"
+        content="width=device-width"
+      >
+      <title>
+        youtube connected
+      </title>
+    </head>
+    <body style="
+      background:#08090d;
+      color:white;
+      font-family:Arial,sans-serif;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      min-height:100vh;
+      text-align:center;
+    ">
+      <div>
+        <h2>
+          youtube connected
+        </h2>
+        <p>
+          oauth setup successful.
+        </p>
+        <p>
+          automatic moderator system is ready.
+        </p>
+      </div>
+    </body>
+    </html>
+    `,
+    {
+      headers: {
+        "content-type":
+          "text/html; charset=UTF-8"
+      }
+    }
+  );
+}
+async function getYouTubeAccessToken(env) {
+  const row =
+    await env.DB
+      .prepare(`
+        SELECT
+          access_token,
+          refresh_token,
+          expires_at
+        FROM oauth_tokens
+        WHERE id = 1
+      `)
+      .first();
+  if (!row?.refresh_token) {
+    return null;
+  }
+  if (
+    row.access_token &&
+    row.expires_at &&
+    Date.now() <
+      Number(row.expires_at) -
+        60000
+  ) {
+    return row.access_token;
+  }
+  const body =
+    new URLSearchParams({
+      client_id:
+        env.YOUTUBE_OAUTH_CLIENT_ID,
+      client_secret:
+        env.YOUTUBE_OAUTH_CLIENT_SECRET,
+      refresh_token:
+        row.refresh_token,
+      grant_type:
+        "refresh_token"
+    });
+  const response =
+    await fetch(
+      "https://oauth2.googleapis.com/token",
+      {
+        method: "POST",
+        headers: {
+          "content-type":
+            "application/x-www-form-urlencoded"
+        },
+        body
+      }
+    );
+  const responseText = await response.text();
+  if (!response.ok) {
+    console.error("OAuth refresh failed:", response.status, responseText);
+  }
+  const data = JSON.parse(responseText);
+  if (
+    !response.ok ||
+    !data.access_token
+  ) {
+    throw new Error(
+      "youtube oauth refresh failed"
+    );
+  }
+  const expiresAt =
+    Date.now() +
+    Number(
+      data.expires_in || 3600
+    ) *
+      1000;
+  await env.DB
+    .prepare(`
+      UPDATE oauth_tokens
+      SET
+        access_token = ?,
+        expires_at = ?,
+        updated_at = datetime('now')
+      WHERE id = 1
+    `)
+    .bind(
+      data.access_token,
+      expiresAt
+    )
+    .run();
+  return data.access_token;
+}
+/* =========================================================
+   CHAT COLLECTION
+========================================================= */
+async function maybeCollectChat(env) {
+  const nowIso = new Date().toISOString();
+  // Atomic D1 compare-and-set prevents simultaneous page requests from
+  // starting duplicate YouTube collection cycles.
+  const lock = await env.DB.prepare(`
+    UPDATE stream_state
+    SET updated_at = ?
+    WHERE id = 1
+      AND (
+        updated_at IS NULL
+        OR julianday('now') - julianday(updated_at) >= (30.0 / 86400.0)
+      )
+  `).bind(nowIso).run();
+
+  if (!Number(lock?.meta?.changes || 0)) return;
+  try {
+    await collectChat(env);
+  } catch (error) {
+    // Release the temporary lock on failure so the next page request can retry.
+    await env.DB.prepare(`
+      UPDATE stream_state SET updated_at = NULL
+      WHERE id = 1 AND updated_at = ?
+    `).bind(nowIso).run().catch(() => {});
+    throw error;
+  }
+}
+/* =========================================================
+   BAD-WORD MODERATION
+   1st: 10s timeout + 100 points
+   2nd: 5m timeout + 500 points
+   3rd+: 30m timeout + 1000 points
+========================================================= */
+function normalizeModerationText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function isBadWordAbuseMessage(value) {
+  const normalized = normalizeModerationText(value);
+  if (!normalized) return false;
+  // Test trigger: treat the standalone word "badword" as a moderation violation anywhere in the message.
+  if (normalized.split(" ").includes("badword")) return true;
+  const words = normalized.split(" ").filter(Boolean);
+  const candidates = [...words];
+  // Also catch evasions such as "m y r" or "k u n n a".
+  for (let i = 0; i < words.length; i++) {
+    for (let size = 2; size <= 8 && i + size <= words.length; size++) {
+      candidates.push(words.slice(i, i + size).join(""));
+    }
+  }
+  const hasMyerFamily = candidates.some(word => /^m[ae]?y+r+h?[aeiou]*$/.test(word));
+  const hasKunnaFamily = candidates.some(word => /^k+u+n+n+[aeiouh]*$/.test(word));
+  const hasPoorFamily = candidates.some(word => /^p+o+r{1,3}(?:a|an|en|ee)$/.test(word));
+  const hasPoori = candidates.includes("poori");
+  const familyOrSexualContext = /\b(umma|ummane|ummaye|ummene|thandha|thanda|ninne|ninte|kunich|kond|kadi|kadifull|panni|indakki|indaki|vidd|mattipikan|dpil)\b/.test(normalized);
+  const familyTargetedAbuse = /\b(umma|ummane|ummaye|ummene)\b.*\b(vidd|mattipikan|kond|kunich)\b/.test(normalized) ||
+    /\bninne\b.*\b(thandha|thanda|panni)\b.*\bindak\w*\b/.test(normalized) ||
+    /\bninne\b.*\bindak\w*\b.*\b(thandha|thanda)\b/.test(normalized);
+  const foodContext = /\b(food|eat|eating|breakfast|lunch|dinner|masala|curry|hotel|restaurant|recipe|parotta|chicken|masala dosa|venam|kazhich|kazhikan|thinnu)\b/.test(normalized);
+  // "poor" alone and food-related "poori" are deliberately not treated as abuse.
+  return hasMyerFamily || hasKunnaFamily || hasPoorFamily && !foodContext ||
+    hasPoori && familyOrSexualContext ||
+    candidates.includes("poor") && familyOrSexualContext || familyTargetedAbuse;
+}
+async function applyBadWordModeration(env, liveChatId, message, channelId, username, profileImageUrl, text) {
+  const messageId = String(message.id || "");
+  if (!messageId || !isBadWordAbuseMessage(text)) return false;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bad_word_strikes (
+    channel_id TEXT PRIMARY KEY, username TEXT, strikes INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT
+  )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bad_word_moderation_events (
+    message_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, created_at TEXT NOT NULL
+  )`).run();
+  const event = await env.DB.prepare(`INSERT OR IGNORE INTO bad_word_moderation_events (message_id, channel_id, created_at) VALUES (?, ?, ?)`)
+    .bind(messageId, channelId, new Date().toISOString()).run();
+  if (!Number(event?.meta?.changes || 0)) return true;
+
+  const strikeNow = new Date().toISOString();
+  // Once a viewer has reached the 30-minute timeout tier, keep that strike
+  // until the full 30-minute timeout window has elapsed. Their next violation
+  // after that window starts a fresh sequence at warning 1.
+  await env.DB.prepare(`INSERT INTO bad_word_strikes (channel_id, username, strikes, updated_at)
+    VALUES (?, ?, 1, ?)
+    ON CONFLICT(channel_id) DO UPDATE SET username = excluded.username,
+      strikes = CASE
+        WHEN bad_word_strikes.strikes >= 3
+          AND bad_word_strikes.updated_at IS NOT NULL
+          AND (julianday(excluded.updated_at) - julianday(bad_word_strikes.updated_at)) * 86400 >= 1800
+        THEN 1
+        ELSE bad_word_strikes.strikes + 1
+      END,
+      updated_at = excluded.updated_at`)
+    .bind(channelId, username, strikeNow).run();
+  const strikeRow = await env.DB.prepare(`SELECT strikes FROM bad_word_strikes WHERE channel_id = ?`).bind(channelId).first();
+  const strike = Math.max(1, Number(strikeRow?.strikes || 1));
+  const tier = strike === 1 ? 1 : strike === 2 ? 2 : 3;
+  const timeoutSeconds = tier === 1 ? 10 : tier === 2 ? 300 : 1800;
+  const pointsDeduction = tier === 1 ? 100 : tier === 2 ? 500 : 1000;
+  const now = new Date().toISOString();
+
+  // Dashboard chat points are floor(chat_count / 3), so deduct 3 chats per point.
+  await env.DB.prepare(`INSERT OR IGNORE INTO chat_users (channel_id, username, profile_image_url, chat_count, last_chat_at)
+    VALUES (?, ?, ?, 0, ?)`)
+    .bind(channelId, username, profileImageUrl || "", now).run();
+  await env.DB.prepare(`UPDATE chat_users SET chat_count = MAX(0, chat_count - ?), username = ?, profile_image_url = ? WHERE channel_id = ?`)
+    .bind(pointsDeduction * 3, username, profileImageUrl || "", channelId).run();
+
+  // Announce immediately after detection, regardless of whether YouTube timeout succeeds.
+  // Keep the user's approved wording and show the requested action.
+  const announcementLines = {
+    1: `1st warning\n@${username} aa vaakku ivide venda ketto 😔 | 10s timeout • 100 points gone`,
+    2: `2nd warning\n@${username} veendum athe paripadiyo? 😻 | 5m timeout • 500 points gone`,
+    3: `3rd warning\n@${username} innathe quota kazhinju 😊👋🏽 | 30m timeout • 1000 points gone`
+  };
+  const messageText = announcementLines[tier] || announcementLines[3];
+  // Send the warning to the Apps Script Web App. Log configuration and
+  // response failures explicitly so a timeout cannot silently hide a missing
+  // announcement configuration.
+  if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) {
+    console.error("Bad-word announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN is missing", {
+      hasUrl: !!env.EMLEE_API_URL,
+      hasToken: !!env.EMLEE_API_TOKEN
+    });
+  } else {
+    try {
+      const announceResponse = await fetch(String(env.EMLEE_API_URL).trim(), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "no-store"
+        },
+        body: JSON.stringify({
+          token: env.EMLEE_API_TOKEN,
+          action: "bad_word_announce",
+          liveChatId: liveChatId,
+          message: messageText.slice(0, 200)
+        })
+      });
+      const announceBody = await announceResponse.text();
+      let announceResult = {};
+      try { announceResult = JSON.parse(announceBody || "{}"); } catch (_) {}
+      if (!announceResponse.ok || announceResult.ok !== true) {
+        console.error("Bad-word announcement was not confirmed", {
+          status: announceResponse.status,
+          response: announceBody.slice(0, 500),
+          urlConfigured: true,
+          tokenConfigured: true
+        });
+      } else {
+        console.log("Bad-word announcement confirmed", { username, tier });
+      }
+    } catch (error) {
+      console.error("Bad-word announcement failed", error);
+    }
+  }
+  let timeoutApplied = false;
+  try {
+    const accessToken = await getYouTubeAccessToken(env);
+    if (!accessToken) throw new Error("YouTube OAuth is not connected");
+    const banResponse = await fetch("https://www.googleapis.com/youtube/v3/liveChat/bans?part=snippet", {
+      method: "POST",
+      headers: { "authorization": `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ snippet: {
+        liveChatId,
+        type: "temporary",
+        banDurationSeconds: timeoutSeconds,
+        bannedUserDetails: { channelId }
+      } })
+    });
+    if (!banResponse.ok) {
+      const detail = await banResponse.text();
+      throw new Error(`YouTube timeout failed (${banResponse.status}): ${detail}`);
+    }
+    timeoutApplied = true;
+  } catch (error) {
+    console.error("Bad-word timeout could not be applied", username, error);
+  }
+
+  console.log("Bad-word moderation applied", { username, strike, pointsDeduction, timeoutSeconds, timeoutApplied });
+  return true;
+}
+
+async function collectChat(env) {
+  const apiKey =
+    env.YOUTUBE_API_KEY;
+  const videoId =
+    getVideoId(env);
+  if (!apiKey) {
+    throw new Error(
+      "YOUTUBE_API_KEY is missing"
+    );
+  }
+  /* ---------------------------------------------------------
+     CURRENT STREAM
+  --------------------------------------------------------- */
+  const state =
+    await env.DB
+      .prepare(`
+        SELECT
+          live_chat_id,
+          next_page_token
+        FROM stream_state
+        WHERE id = 1
+      `)
+      .first();
+  
+  let liveChatId = state?.live_chat_id || null;
+  const videoUrl =
+    "https://www.googleapis.com/youtube/v3/videos" +
+    "?part=liveStreamingDetails,snippet" +
+    "&id=" +
+    encodeURIComponent(videoId) +
+    "&key=" +
+    encodeURIComponent(apiKey);
+  const videoResponse = await fetch(videoUrl);
+  if (!videoResponse.ok) {
+    const text = await videoResponse.text();
+    throw new Error(
+      "YouTube videos API error: " + videoResponse.status + " " + text
+    );
+  }
+  const videoData = await videoResponse.json();
+  const video = videoData.items?.[0];
+  const actualStartTime = video?.liveStreamingDetails?.actualStartTime || null;
+  const activeLiveChatId = video?.liveStreamingDetails?.activeLiveChatId || null;
+  
+  if (!activeLiveChatId) {
+    await env.DB.prepare(`
+      UPDATE stream_state
+      SET live_chat_id = NULL, next_page_token = NULL, actual_start_time = NULL, updated_at = ?
+      WHERE id = 1
+    `).bind(new Date().toISOString()).run();
+    await env.DB.prepare(`DELETE FROM live_moderators`).run();
+    await env.DB.prepare(`DELETE FROM auto_moderators`).run();
+    return 30000;
+  }
+  
+  const previousChatId = liveChatId;
+  liveChatId = activeLiveChatId;
+  const isNewStream = previousChatId !== liveChatId;
+  /* ---------------------------------------------------------
+     RESET LEADERBOARD ON NEW STREAM
+  --------------------------------------------------------- */
+  if (isNewStream) {
+    await env.DB.prepare(`DELETE FROM rank_movement_state`).run().catch(() => {});
+    await env.DB
+      .prepare(`
+        DELETE FROM chat_users
+      `)
+      .run();
+    await env.DB
+      .prepare(`
+        DELETE FROM live_moderators
+      `)
+      .run();
+    await env.DB
+      .prepare(`
+        DELETE FROM auto_moderators
+      `)
+      .run();
+    await env.DB
+      .prepare(`
+        UPDATE mod_sync_state
+        SET
+          last_sync_at = NULL,
+          live_chat_id = ?,
+          top8_signature = NULL
+        WHERE id = 1
+      `)
+      .bind(liveChatId)
+      .run();
+  }
+  let pageToken =
+    null;
+  if (
+    !isNewStream &&
+    state?.next_page_token
+  ) {
+    pageToken =
+      state.next_page_token;
+  }
+  /* ---------------------------------------------------------
+     LIVE CHAT MESSAGES
+  --------------------------------------------------------- */
+  let chatUrl =
+    "https://www.googleapis.com/youtube/v3/liveChat/messages" +
+    "?liveChatId=" +
+    encodeURIComponent(liveChatId) +
+    "&part=snippet,authorDetails" +
+    "&maxResults=200" +
+    "&key=" +
+    encodeURIComponent(apiKey);
+  if (pageToken) {
+    chatUrl +=
+      "&pageToken=" +
+      encodeURIComponent(pageToken);
+  }
+  const chatResponse =
+    await fetch(chatUrl);
+  if (!chatResponse.ok) {
+    const text =
+      await chatResponse.text();
+    if (
+      chatResponse.status === 400 ||
+      chatResponse.status === 404
+    ) {
+      await env.DB
+        .prepare(`
+          UPDATE stream_state
+          SET
+            next_page_token = NULL,
+            updated_at = ?
+          WHERE id = 1
+        `)
+        .bind(
+          new Date().toISOString()
+        )
+        .run();
+      return 10000;
+    }
+    throw new Error(
+      "YouTube live chat API error: " +
+      chatResponse.status +
+      " " +
+      text
+    );
+  }
+  const chatData =
+    await chatResponse.json();
+  const messages =
+    chatData.items || [];
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS recent_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT,
+      profile_image_url TEXT,
+      message_text TEXT,
+      published_at TEXT
+    )
+  `).run().catch(() => {});
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS daily_chat_stats (
+      day TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      username TEXT,
+      profile_image_url TEXT,
+      chat_count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, channel_id)
+    )
+  `).run().catch(() => {});
+  const dailyDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+  /* ---------------------------------------------------------
+     USERS
+  --------------------------------------------------------- */
+  for (const message of messages) {
+    const author =
+      message.authorDetails ||
+      {};
+    const snippet =
+      message.snippet ||
+      {};
+    const channelId =
+      author.channelId ||
+      "";
+    const username =
+      (author.displayName || "")
+        .trim()
+        .replace(/^@/, "");
+    const profileImageUrl =
+      author.profileImageUrl ||
+      "";
+    if (
+      !channelId ||
+      !username
+    ) {
+      continue;
+    }
+    if (
+      isBlockedUser(username)
+    ) {
+      continue;
+    }
+    const type =
+      snippet.type ||
+      "";
+    if (
+      type &&
+      type !== "textMessageEvent" &&
+      type !== "superChatEvent" &&
+      type !== "superStickerEvent" &&
+      type !== "membershipGiftingEvent" &&
+      type !== "memberMilestoneChatEvent" &&
+      type !== "newSponsorEvent"
+    ) {
+      continue;
+    }
+    const chatTime =
+      snippet.publishedAt ||
+      new Date().toISOString();
+    const displayMessage = String(
+      snippet.displayMessage ||
+      snippet.textMessageDetails?.messageText ||
+      ""
+    ).trim();
+    if (type === "textMessageEvent" && displayMessage) {
+      const moderated = await applyBadWordModeration(
+        env, liveChatId, message, channelId, username, profileImageUrl, displayMessage
+      );
+      if (moderated) {
+        await env.DB.prepare(`INSERT INTO recent_messages (username, profile_image_url, message_text, published_at)
+          VALUES (?, ?, ?, ?)`)
+          .bind(username, profileImageUrl, displayMessage.slice(0, 140), chatTime).run().catch(() => {});
+        continue;
+      }
+    }
+    await env.DB
+      .prepare(`
+        INSERT INTO chat_users (
+          channel_id,
+          username,
+          profile_image_url,
+          chat_count,
+          last_chat_at
+        )
+        VALUES (
+          ?,
+          ?,
+          ?,
+          1,
+          ?
+        )
+        ON CONFLICT(channel_id)
+        DO UPDATE SET
+          username =
+            excluded.username,
+          profile_image_url =
+            excluded.profile_image_url,
+          chat_count =
+            chat_users.chat_count + 1,
+          last_chat_at =
+            excluded.last_chat_at
+      `)
+      .bind(
+        channelId,
+        username,
+        profileImageUrl,
+        chatTime
+      )
+      .run();
+    await env.DB.prepare(`
+      INSERT INTO daily_chat_stats (day, channel_id, username, profile_image_url, chat_count)
+      VALUES (?, ?, ?, ?, 1)
+      ON CONFLICT(day, channel_id)
+      DO UPDATE SET
+        username = excluded.username,
+        profile_image_url = excluded.profile_image_url,
+        chat_count = daily_chat_stats.chat_count + 1
+    `).bind(dailyDay, channelId, username, profileImageUrl).run().catch(() => {});
+    if (displayMessage) {
+      await env.DB.prepare(`
+        INSERT INTO recent_messages (username, profile_image_url, message_text, published_at)
+        VALUES (?, ?, ?, ?)
+      `).bind(username, profileImageUrl, displayMessage.slice(0, 140), chatTime).run().catch(() => {});
+    }
+
+  }
+  await env.DB.prepare(`
+    DELETE FROM recent_messages
+    WHERE id NOT IN (
+      SELECT id FROM recent_messages ORDER BY id DESC LIMIT 25
+    )
+  `).run().catch(() => {});
+  /* ---------------------------------------------------------
+     DAILY RANK MOVEMENT TRACKING + EMLIEEY ANNOUNCEMENT
+     Movement state persists for the full India calendar day.
+  --------------------------------------------------------- */
+  await updateDailyRankMovements(env);
+  /* ---------------------------------------------------------
+     SAVE CHAT PAGINATION
+  --------------------------------------------------------- */
+  const nextPageToken =
+    chatData.nextPageToken ||
+    null;
+  await env.DB
+    .prepare(`
+      UPDATE stream_state
+      SET
+        live_chat_id = ?,
+        next_page_token = ?,
+        actual_start_time = ?,
+        updated_at = ?
+      WHERE id = 1
+    `)
+    .bind(
+      liveChatId,
+      nextPageToken,
+      actualStartTime,
+      new Date().toISOString()
+    )
+    .run();
+  /* ---------------------------------------------------------
+     MODERATOR SYNC
+  --------------------------------------------------------- */
+  await maybeSyncModerators(
+    env,
+    liveChatId,
+    isNewStream
+  );
+
+  return Math.max(1000, Number(chatData.pollingIntervalMillis) || 5000);
+}
+/* =========================================================
+   MODERATOR DATA
+========================================================= */
+async function getModerators(env) {
+  const result =
+    await env.DB
+      .prepare(`
+        SELECT
+          lm.channel_id,
+          lm.username,
+          lm.profile_image_url,
+          lm.youtube_moderator_id,
+          lm.live_chat_id,
+          mo.given_by,
+          lm.updated_at
+        FROM live_moderators lm
+        LEFT JOIN mod_overrides mo
+          ON mo.channel_id =
+             lm.channel_id
+        ORDER BY
+          lm.username COLLATE NOCASE ASC
+      `)
+      .all();
+  return result.results || [];
+}
+
+/* =========================================================
+   DAILY RANK MOVEMENT TRACKER
+========================================================= */
+async function updateDailyRankMovements(env) {
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS rank_movement_state (
+      channel_id TEXT PRIMARY KEY,
+      day TEXT NOT NULL,
+      username TEXT,
+      current_rank INTEGER NOT NULL,
+      points INTEGER NOT NULL DEFAULT 0,
+      movement TEXT,
+      movement_delta INTEGER NOT NULL DEFAULT 0,
+      movement_points INTEGER NOT NULL DEFAULT 0
+    )
+  `).run();
+
+  const day = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const users = await getRankedUsers(env);
+  const saved = await env.DB.prepare(`
+    SELECT channel_id, current_rank, day FROM rank_movement_state
+  `).all();
+  const previousRows = saved.results || [];
+  const sameDay = previousRows.length > 0 && previousRows.every(row => row.day === day);
+
+  if (!sameDay) {
+    await env.DB.prepare(`DELETE FROM rank_movement_state`).run();
+    for (let i = 0; i < users.length; i++) {
+      const user = users[i];
+      const points = Math.floor((Number(user.chat_count) || 0) / 3);
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO rank_movement_state
+          (channel_id, day, username, current_rank, points, movement, movement_delta, movement_points)
+        VALUES (?, ?, ?, ?, ?, NULL, 0, 0)
+      `).bind(user.channel_id, day, user.username || "", i + 1, points).run();
+    }
+    return; // First collection of the day establishes the baseline only.
+  }
+
+  const previousById = new Map(previousRows.map(row => [row.channel_id, row]));
+  const movements = [];
+  for (let i = 0; i < users.length; i++) {
+    const user = users[i];
+    const rank = i + 1;
+    const points = Math.floor((Number(user.chat_count) || 0) / 3);
+    const previous = previousById.get(user.channel_id);
+    let movement = null;
+    let delta = 0;
+    if (previous && Number(previous.current_rank) !== rank) {
+      delta = Math.abs(Number(previous.current_rank) - rank);
+      movement = rank < Number(previous.current_rank) ? "up" : "down";
+      movements.push({
+        username: String(user.username || "").trim().replace(/^@+/, ""),
+        direction: movement,
+        points: points,
+        rankDelta: delta
+      });
+    }
+    await env.DB.prepare(`
+      INSERT INTO rank_movement_state
+        (channel_id, day, username, current_rank, points, movement, movement_delta, movement_points)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(channel_id) DO UPDATE SET
+        day = excluded.day, username = excluded.username,
+        current_rank = excluded.current_rank, points = excluded.points,
+        movement = CASE WHEN excluded.movement IS NOT NULL THEN excluded.movement ELSE rank_movement_state.movement END,
+        movement_delta = CASE WHEN excluded.movement IS NOT NULL THEN excluded.movement_delta ELSE rank_movement_state.movement_delta END,
+        movement_points = CASE WHEN excluded.movement IS NOT NULL THEN excluded.points ELSE rank_movement_state.movement_points END
+    `).bind(
+      user.channel_id, day, user.username || "", rank, points,
+      movement, delta, movement ? points : 0
+    ).run();
+  }
+
+  if (movements.length) await announceRankMovementsToEmlee(env, movements);
+}
+
+async function announceRankMovementsToEmlee(env, movements) {
+  if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN || !movements.length) return;
+  try {
+    const response = await fetch(env.EMLEE_API_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        token: env.EMLEE_API_TOKEN,
+        action: "rank_movement",
+        movements
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) {
+      console.error("Emlee rank movement announcement was not confirmed", response.status, result);
+    }
+  } catch (error) {
+    console.error("Emlee rank movement announcement failed", error);
+  }
+}
+
+/* =========================================================
+   GET RANKED USERS
+========================================================= */
+async function getRankedUsers(env) {
+  const result =
+    await env.DB
+      .prepare(`
+        SELECT
+          channel_id,
+          username,
+          profile_image_url,
+          chat_count,
+          last_chat_at
+        FROM chat_users
+        ORDER BY
+          chat_count DESC,
+          last_chat_at DESC
+      `)
+      .all();
+  return result.results || [];
+}
+/* =========================================================
+   YOUTUBE MODERATOR LIST
+========================================================= */
+async function listYouTubeModerators(
+  env,
+  liveChatId
+) {
+  const accessToken =
+    await getYouTubeAccessToken(env);
+  if (!accessToken) {
+    return null;
+  }
+  const url =
+    "https://www.googleapis.com/youtube/v3/liveChat/moderators" +
+    "?part=id,snippet" +
+    "&maxResults=50" +
+    "&liveChatId=" +
+    encodeURIComponent(liveChatId);
+  const response =
+    await fetch(url, {
+      headers: {
+        Authorization:
+          `Bearer ${accessToken}`
+      }
+    });
+  if (!response.ok) {
+    const text =
+      await response.text();
+    throw new Error(
+      "youtube moderator list error: " +
+      response.status +
+      " " +
+      text
+    );
+  }
+  const data =
+    await response.json();
+  return data.items || [];
+}
+/* =========================================================
+   ADD YOUTUBE MODERATOR
+========================================================= */
+async function addYouTubeModerator(
+  env,
+  liveChatId,
+  channelId
+) {
+  const accessToken =
+    await getYouTubeAccessToken(env);
+  if (!accessToken) {
+    throw new Error(
+      "youtube oauth is not connected"
+    );
+  }
+  const response =
+    await fetch(
+      "https://www.googleapis.com/youtube/v3/liveChat/moderators?part=snippet",
+      {
+        method: "POST",
+        headers: {
+          Authorization:
+            `Bearer ${accessToken}`,
+          "content-type":
+            "application/json"
+        },
+        body: JSON.stringify({
+          snippet: {
+            liveChatId,
+            moderatorDetails: {
+              channelId
+            }
+          }
+        })
+      }
+    );
+  if (
+    response.ok ||
+    response.status === 409
+  ) {
+    if (response.ok) {
+      return await response.json();
+    }
+    return null;
+  }
+  const text =
+    await response.text();
+  if (
+    text.toLowerCase()
+      .includes("already")
+  ) {
+    return null;
+  }
+  throw new Error(
+    "youtube moderator add error: " +
+    response.status +
+    " " +
+    text
+  );
+}
+/* =========================================================
+   DELETE YOUTUBE MODERATOR
+========================================================= */
+async function deleteYouTubeModerator(
+  env,
+  moderatorResourceId
+) {
+  const accessToken =
+    await getYouTubeAccessToken(env);
+  if (!accessToken) {
+    throw new Error(
+      "youtube oauth is not connected"
+    );
+  }
+  const url =
+    "https://www.googleapis.com/youtube/v3/liveChat/moderators" +
+    "?id=" +
+    encodeURIComponent(
+      moderatorResourceId
+    );
+  const response =
+    await fetch(url, {
+      method: "DELETE",
+      headers: {
+        Authorization:
+          `Bearer ${accessToken}`
+      }
+    });
+  if (
+    response.ok ||
+    response.status === 404
+  ) {
+    return true;
+  }
+  const text =
+    await response.text();
+  throw new Error(
+    "youtube moderator delete error: " +
+    response.status +
+    " " +
+    text
+  );
+}
+/* =========================================================
+   MODERATOR SYNC
+========================================================= */
+async function maybeSyncModerators(
+  env,
+  liveChatId,
+  force
+) {
+  const state =
+    await env.DB
+      .prepare(`
+        SELECT
+          last_sync_at,
+          live_chat_id,
+          top8_signature
+        FROM mod_sync_state
+        WHERE id = 1
+      `)
+      .first();
+  const now =
+    Date.now();
+  const lastSync =
+    Number(
+      state?.last_sync_at || 0
+    );
+  // Re-check the Top 8 signature before applying the normal sync interval.
+  // This lets moderator changes follow rank changes instead of waiting 10 minutes.
+  const rankedUsers = await getRankedUsers(env);
+  const currentTop8Signature = rankedUsers
+    .filter(user => !isBlockedUser(user.username))
+    .slice(0, 8)
+    .map(user => user.channel_id)
+    .join(',');
+  const top8Changed =
+    state?.live_chat_id === liveChatId &&
+    String(state?.top8_signature || '') !== currentTop8Signature;
+  if (
+    !force &&
+    !top8Changed &&
+    state?.live_chat_id === liveChatId &&
+    now - lastSync < MOD_SYNC_INTERVAL_MS
+  ) {
+    return;
+  }
+  await syncModerators(
+    env,
+    liveChatId
+  );
+}
+/* =========================================================
+   FULL MODERATOR SYNC
+========================================================= */
+async function syncModerators(env, liveChatId) {
+  const currentMods = await listYouTubeModerators(env, liveChatId);
+  if (currentMods === null) return;
+
+  const currentMap = new Map();
+  for (const item of currentMods) {
+    const details = item.snippet?.moderatorDetails || {};
+    const channelId = details.channelId || '';
+    if (!channelId) continue;
+    currentMap.set(channelId, {
+      resourceId: item.id,
+      username: details.displayName || '',
+      profileImageUrl: details.profileImageUrl || ''
+    });
+  }
+
+  const users = await getRankedUsers(env);
+  const top8 = users
+    .filter(user => !isBlockedUser(user.username))
+    .slice(0, 8);
+  const top8Map = new Map(top8.map(user => [user.channel_id, user]));
+  const top8Signature = top8.map(user => user.channel_id).join(',');
+
+  const previousResult = await env.DB.prepare(`
+    SELECT channel_id, username, youtube_moderator_id
+    FROM live_moderators
+    WHERE live_chat_id = ?
+  `).bind(liveChatId).all();
+  const previousMap = new Map(
+    (previousResult.results || []).map(row => [row.channel_id, row])
+  );
+
+  const autoResult = await env.DB.prepare(`
+    SELECT channel_id, username, youtube_moderator_id, live_chat_id
+    FROM auto_moderators
+    WHERE live_chat_id = ?
+  `).bind(liveChatId).all();
+  const autoMods = autoResult.results || [];
+  const autoMap = new Map(autoMods.map(row => [row.channel_id, row]));
+
+  const overrideResult = await env.DB.prepare(`
+    SELECT channel_id, username, mode, given_by
+    FROM mod_overrides
+  `).all();
+  const overrideMap = new Map(
+    (overrideResult.results || []).map(row => [row.channel_id, row])
+  );
+
+  for (const [channelId, previous] of previousMap.entries()) {
+    if (currentMap.has(channelId)) continue;
+    if (top8Map.has(channelId)) {
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mod_overrides
+          (channel_id, username, mode, given_by, updated_at)
+        VALUES (?, ?, 'force_remove', NULL, datetime('now'))
+      `).bind(channelId, previous.username || top8Map.get(channelId)?.username || '').run();
+      overrideMap.set(channelId, {
+        channel_id: channelId,
+        username: previous.username || top8Map.get(channelId)?.username || '',
+        mode: 'force_remove',
+        given_by: null
+      });
+      await env.DB.prepare(`
+        DELETE FROM auto_moderators WHERE channel_id = ?
+      `).bind(channelId).run();
+      autoMap.delete(channelId);
+    } else if (overrideMap.get(channelId)?.mode === 'force_add') {
+      await env.DB.prepare(`
+        DELETE FROM mod_overrides WHERE channel_id = ?
+      `).bind(channelId).run();
+      overrideMap.delete(channelId);
+    }
+  }
+
+  for (const [channelId, autoMod] of autoMap.entries()) {
+    if (!top8Map.has(channelId) || currentMap.has(channelId)) continue;
+    if (overrideMap.get(channelId)?.mode === 'force_remove') continue;
+    await env.DB.prepare(`
+      INSERT OR REPLACE INTO mod_overrides
+        (channel_id, username, mode, given_by, updated_at)
+      VALUES (?, ?, 'force_remove', NULL, datetime('now'))
+    `).bind(channelId, autoMod.username || '').run();
+    overrideMap.set(channelId, {
+      channel_id: channelId,
+      username: autoMod.username || '',
+      mode: 'force_remove',
+      given_by: null
+    });
+    await env.DB.prepare(`
+      DELETE FROM auto_moderators WHERE channel_id = ?
+    `).bind(channelId).run();
+    autoMap.delete(channelId);
+  }
+
+  for (const [channelId, override] of overrideMap.entries()) {
+    if (override.mode !== 'force_remove' || !currentMap.has(channelId)) continue;
+    await env.DB.prepare(`
+      DELETE FROM mod_overrides WHERE channel_id = ?
+    `).bind(channelId).run();
+    await env.DB.prepare(`
+      DELETE FROM auto_moderators WHERE channel_id = ?
+    `).bind(channelId).run();
+    overrideMap.delete(channelId);
+    autoMap.delete(channelId);
+  }
+
+  for (const [channelId, override] of overrideMap.entries()) {
+    if (override.mode !== 'force_add' || currentMap.has(channelId)) continue;
+    try {
+      const added = await addYouTubeModerator(env, liveChatId, channelId);
+      if (added) {
+        const details = added.snippet?.moderatorDetails || {};
+        await announceEmleeModeratorChange(env, "mod", details.displayName || override.username || channelId);
+        currentMap.set(channelId, {
+          resourceId: added.id,
+          username: details.displayName || override.username || '',
+          profileImageUrl: details.profileImageUrl || ''
+        });
+      }
+    } catch (error) {
+      console.error('manual force add failed', override.username, error);
+    }
+  }
+
+  for (const user of top8) {
+    if (currentMap.has(user.channel_id)) continue;
+    if (overrideMap.get(user.channel_id)?.mode === 'force_remove') continue;
+    try {
+      const added = await addYouTubeModerator(env, liveChatId, user.channel_id);
+      if (added) {
+        const details = added.snippet?.moderatorDetails || {};
+        await announceEmleeModeratorChange(env, "mod", details.displayName || user.username || user.channel_id);
+        currentMap.set(user.channel_id, {
+          resourceId: added.id,
+          username: details.displayName || user.username,
+          profileImageUrl: details.profileImageUrl || user.profile_image_url || ''
+        });
+        await env.DB.prepare(`
+          INSERT OR REPLACE INTO auto_moderators
+            (channel_id, username, youtube_moderator_id, live_chat_id, updated_at)
+          VALUES (?, ?, ?, ?, datetime('now'))
+        `).bind(user.channel_id, user.username, added.id, liveChatId).run();
+        autoMap.set(user.channel_id, {
+          channel_id: user.channel_id,
+          username: user.username,
+          youtube_moderator_id: added.id,
+          live_chat_id: liveChatId
+        });
+      }
+    } catch (error) {
+      console.error('top8 auto add failed', user.username, error);
+    }
+  }
+
+  for (const [channelId, autoMod] of autoMap.entries()) {
+    if (top8Map.has(channelId)) continue;
+    const current = currentMap.get(channelId);
+    if (current) {
+      try {
+        await deleteYouTubeModerator(env, current.resourceId || autoMod.youtube_moderator_id);
+        await announceEmleeModeratorChange(env, "unmod", current.username || autoMod.username || channelId);
+        currentMap.delete(channelId);
+      } catch (error) {
+        console.error('top8 auto remove failed', autoMod.username, error);
+        continue;
+      }
+    }
+    await env.DB.prepare(`
+      DELETE FROM auto_moderators WHERE channel_id = ?
+    `).bind(channelId).run();
+    autoMap.delete(channelId);
+  }
+
+  await env.DB.prepare(`
+    DELETE FROM live_moderators WHERE live_chat_id = ?
+  `).bind(liveChatId).run();
+
+  for (const [channelId, moderator] of currentMap.entries()) {
+    if (isBlockedUser(moderator.username)) continue;
+    await env.DB.prepare(`
+      INSERT OR REPLACE INTO live_moderators
+        (channel_id, username, profile_image_url, youtube_moderator_id, live_chat_id, updated_at)
+      VALUES (?, ?, ?, ?, ?, datetime('now'))
+    `).bind(
+      channelId,
+      moderator.username || '',
+      moderator.profileImageUrl || '',
+      moderator.resourceId || '',
+      liveChatId
+    ).run();
+  }
+
+  await env.DB.prepare(`
+    UPDATE mod_sync_state
+    SET last_sync_at = ?, live_chat_id = ?, top8_signature = ?
+    WHERE id = 1
+  `).bind(Date.now(), liveChatId, top8Signature).run();
+}
+/* =========================================================
+   EMLIEEY APPS SCRIPT DATA + ANNOUNCEMENTS
+========================================================= */
+async function getEmleeViewerStats(env) {
+  if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) return new Map();
+  try {
+    const response = await fetch(env.EMLEE_API_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+      body: JSON.stringify({ action: "viewers", token: env.EMLEE_API_TOKEN })
+    });
+    if (!response.ok) throw new Error("Emlee API HTTP " + response.status);
+    const data = await response.json();
+    return new Map((data.viewers || []).map(user => [
+      String(user.username || "").trim().replace(/^@+/, "").toLowerCase(), user
+    ]));
+  } catch (error) {
+    console.error("Emlee stats integration failed", error);
+    return new Map();
+  }
+}
+async function announceEmleeModeratorChange(env, action, username) {
+  if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) return;
+  const message = action === "mod"
+    ? "welcome " + username + " to the moderator team!"
+    : username + " is no longer a moderator. thank you for helping the chat!";
+  try {
+    const response = await fetch(env.EMLEE_API_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: env.EMLEE_API_TOKEN, action: "announce", message })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) {
+      console.error("Emlee moderator announcement was not confirmed", response.status, result);
+    }
+  } catch (error) {
+    console.error("Emlee moderator announcement failed", error);
+  }
+}
+/* =========================================================
+   DASHBOARD DATA (Website Visit Quota Optimized)
+========================================================= */
+async function getDashboard(env) {
+  const videoId = getVideoId(env);
+  
+  // വെബ്സൈറ്റ് വിസിറ്റ് ചെയ്യുമ്പോൾ ഓരോതവണയും യൂട്യൂബ് API കോൾ അടിക്കുന്നത് ഒഴിവാക്കാൻ 
+  // D1 ഡാറ്റാബേസിൽ ഉള്ള വിവരങ്ങൾ വെച്ച് ഡാഷ്‌ബോർഡ് കാഷെ ചെയ്ത രൂപത്തിൽ നൽകുന്നു.
+  const cachedState = await env.DB.prepare(`
+    SELECT live_chat_id, updated_at, actual_start_time FROM stream_state WHERE id = 1
+  `).first();
+
+  let live = !!cachedState?.live_chat_id;
+  let title = "live stream active";
+  let actualStartTime = cachedState?.actual_start_time || null;
+  let concurrentViewers = 0;
+
+  // API കോളിന്റെ ആവൃത്തി കുറയ്ക്കാൻ സ്ട്രീം ഡീറ്റെയിൽസ് ലോക്കൽ ഡാറ്റയിൽ നിന്ന് എടുക്കുന്നു
+  const users = await getRankedUsers(env);
+  const emleeStats = await getEmleeViewerStats(env);
+
+  const moderatorsResult =
+    await env.DB
+      .prepare(`
+        SELECT
+          channel_id,
+          username,
+          profile_image_url,
+          youtube_moderator_id
+        FROM live_moderators
+      `)
+      .all();
+  const moderators =
+    moderatorsResult.results ||
+    [];
+  const moderatorMap =
+    new Map();
+  for (const moderator of moderators) {
+    moderatorMap.set(
+      moderator.channel_id,
+      moderator
+    );
+  }
+
+  const overrideResult =
+    await env.DB
+      .prepare(`
+        SELECT
+          channel_id,
+          username,
+          given_by,
+          mode
+        FROM mod_overrides
+      `)
+      .all();
+  const overrides =
+    overrideResult.results ||
+    [];
+  const overrideMap =
+    new Map();
+  for (const override of overrides) {
+    overrideMap.set(
+      override.channel_id,
+      override
+    );
+  }
+
+  const eligibleTop8Ids = new Set(
+    users
+      .filter(user => !isBlockedUser(user.username))
+      .slice(0, 8)
+      .map(user => user.channel_id)
+  );
+  const gaveToMap = new Map();
+  for (const override of overrides) {
+    if (String(override.mode || "").toLowerCase() !== "force_add" || !override.given_by) continue;
+    const giverKey = String(override.given_by).trim().replace(/^@+/, "").toLowerCase();
+    if (!giverKey) continue;
+    if (!gaveToMap.has(giverKey)) gaveToMap.set(giverKey, []);
+    gaveToMap.get(giverKey).push(String(override.username || "").replace(/^@+/, ""));
+  }
+  let rankMovementRows = [];
+  try {
+    const movementDay = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(new Date());
+    const movementResult = await env.DB.prepare(`
+      SELECT channel_id, movement, movement_delta, movement_points
+      FROM rank_movement_state WHERE day = ?
+    `).bind(movementDay).all();
+    rankMovementRows = movementResult.results || [];
+  } catch (e) { rankMovementRows = []; }
+  const rankMovementMap = new Map(rankMovementRows.map(row => [row.channel_id, row]));
+
+  const rankedUsers =
+    users.map(
+      (user, index) => {
+        const rank =
+          index + 1;
+        const moderator =
+          moderatorMap.get(
+            user.channel_id
+          ) || null;
+        const override =
+          overrideMap.get(
+            user.channel_id
+          ) || null;
+        const emlee = emleeStats.get(
+          String(user.username || "").trim().replace(/^@+/, "").toLowerCase()
+        ) || {};
+        const rankMovement = rankMovementMap.get(user.channel_id) || {};
+        return {
+          rank,
+          rankMovement: rankMovement.movement || null,
+          rankMovementDelta: Number(rankMovement.movement_delta || 0),
+          rankMovementPoints: Number(rankMovement.movement_points || 0),
+          channelId:
+            user.channel_id,
+          username:
+            String(
+              user.username || ""
+            )
+              .trim()
+              .replace(
+                /^@+/,
+                ""
+              ),
+          profileImageUrl:
+            user.profile_image_url ||
+            moderator?.profile_image_url ||
+            "",
+          chatCount:
+            Number(user.chat_count) || 0,
+          chatPoints:
+            Math.floor((Number(user.chat_count) || 0) / 3),
+          gems: Number(emlee.gems || 0),
+          xp: Number(emlee.xp || 0),
+          level: Number(emlee.level || (Math.floor(Number(emlee.xp || 0) / 10) + 1)),
+          achievements: Array.isArray(emlee.achievements) ? emlee.achievements : [],
+          gamesPlayed: Number(emlee.wins || 0),
+          gameStats: emlee.gameStats && typeof emlee.gameStats === "object" ? emlee.gameStats : {},
+          streak: Number(emlee.streak || 0),
+          emleeMessages: Number(emlee.messages || 0),
+          lastChatAt:
+            user.last_chat_at ||
+            null,
+          isTop8:
+            eligibleTop8Ids.has(user.channel_id),
+          isModerator:
+            !!moderator,
+          moderatorGivenBy:
+            moderator &&
+            override?.given_by
+              ? override.given_by
+              : null,
+          moderatorGaveTo:
+            gaveToMap.get(String(user.username || "").trim().replace(/^@+/, "").toLowerCase()) || []
+        };
+      }
+    );
+  let mvpOfTheDay = null;
+  try {
+    const mvpDay = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date());
+    mvpOfTheDay = await env.DB.prepare(`
+      SELECT username, profile_image_url, chat_count
+      FROM daily_chat_stats
+      WHERE day = ?
+      ORDER BY chat_count DESC, username COLLATE NOCASE ASC
+      LIMIT 1
+    `).bind(mvpDay).first();
+  } catch (e) {
+    mvpOfTheDay = null;
+  }
+  let recentMessages = [];
+  try {
+    const recentRes = await env.DB.prepare(`
+      SELECT username, profile_image_url, message_text, published_at
+      FROM recent_messages
+      ORDER BY id DESC
+      LIMIT 15
+    `).all();
+    recentMessages = (recentRes.results || []).reverse();
+  } catch (e) {
+    recentMessages = [];
+  }
+  return {
+    live,
+    videoId,
+    title,
+    actualStartTime,
+    concurrentViewers,
+    chatters:
+      rankedUsers.length,
+    users:
+      rankedUsers,
+    recentMessages,
+    mvpOfTheDay,
+    updatedAt:
+      new Date().toISOString()
+  };
+}
+/* =========================================================
+   DASHBOARD HTML
+========================================================= */
+
+const DASHBOARD_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta
+  name="viewport"
+  content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+/>
+<title>
+Top Chat Analytics
+</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #08090d;
+  color: #f5f7fb;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Display",
+    "Segoe UI",
+    sans-serif;
+}
+body {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: -30%;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 20% 10%,
+      rgba(111, 76, 255, .14),
+      transparent 30%
+    ),
+    radial-gradient(
+      circle at 85% 20%,
+      rgba(55, 130, 255, .10),
+      transparent 28%
+    ),
+    radial-gradient(
+      circle at 50% 100%,
+      rgba(140, 60, 255, .07),
+      transparent 35%
+    );
+  z-index: 0;
+}
+.app {
+  position: relative;
+  z-index: 1;
+  width:
+    min(
+      1120px,
+      calc(100% - 28px)
+    );
+  margin: 0 auto;
+  padding:
+    26px 0 50px;
+}
+/* HEADER */
+.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content:
+    space-between;
+  gap: 20px;
+  margin-bottom: 22px;
+}
+.brand {
+  min-width: 0;
+}
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 2.4px;
+  text-transform:
+    uppercase;
+  color: #777d8e;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.title {
+  font-size:
+    clamp(
+      25px,
+      5vw,
+      40px
+    );
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -.8px;
+  margin: 0;
+}
+.subtitle {
+  margin-top: 9px;
+  color: #8d93a4;
+  font-size: 13px;
+}
+.created-by {
+  margin-top: 7px;
+  color: #8b7cff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform:
+    lowercase;
+}
+.live-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding:
+    8px 12px;
+  border:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .08
+    );
+  border-radius: 999px;
+  background:
+    rgba(
+      255,
+      255,
+      255,
+      .035
+    );
+  color: #9ca3b5;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .7px;
+  text-transform:
+    uppercase;
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #555;
+}
+.live-badge.live
+.live-dot {
+  background:
+    #ff3f69;
+  box-shadow:
+    0 0 12px
+    rgba(
+      255,
+      63,
+      105,
+      .75
+    );
+}
+.live-badge.live {
+  color: #f2f4f8;
+}
+/* STATS */
+.stats {
+  display: grid;
+  grid-template-columns:
+    repeat(
+      3,
+      minmax(0,1fr)
+    );
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.stat {
+  min-height: 92px;
+  padding: 17px;
+  border-radius: 18px;
+  border:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .07
+    );
+  background:
+    linear-gradient(
+      145deg,
+      rgba(
+        255,
+        255,
+        255,
+        .055
+      ),
+      rgba(
+        255,
+        255,
+        255,
+        .018
+      )
+    );
+  backdrop-filter:
+    blur(18px);
+  box-shadow:
+    inset
+    0 1px 0
+    rgba(
+      255,
+      255,
+      255,
+      .035
+    ),
+    0 16px 45px
+    rgba(
+      0,
+      0,
+      0,
+      .18
+    );
+}
+.stat-label {
+  color: #777e8f;
+  text-transform:
+    uppercase;
+  letter-spacing: 1.3px;
+  font-size: 9px;
+  font-weight: 800;
+}
+.stat-value {
+  margin-top: 9px;
+  font-size:
+    clamp(
+      21px,
+      4vw,
+      28px
+    );
+  font-weight: 800;
+  letter-spacing: -.4px;
+}
+.stat-small {
+  margin-top: 4px;
+  color: #777e8f;
+  font-size: 10px;
+}
+/* STREAM */
+.stream-card {
+  margin-bottom: 18px;
+  padding:
+    17px 18px;
+  border-radius: 18px;
+  border:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .065
+    );
+  background:
+    rgba(
+      255,
+      255,
+      255,
+      .025
+    );
+}
+.stream-label {
+  color: #666d7d;
+  font-size: 9px;
+  text-transform:
+    uppercase;
+  letter-spacing: 1.4px;
+  font-weight: 800;
+}
+.stream-title {
+  margin-top: 7px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #dfe2e9;
+  font-weight: 650;
+}
+/* BOARD */
+.board {
+  border-radius: 22px;
+  border:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .07
+    );
+  background:
+    linear-gradient(
+      145deg,
+      rgba(
+        255,
+        255,
+        255,
+        .04
+      ),
+      rgba(
+        255,
+        255,
+        255,
+        .015
+      )
+    );
+  overflow: hidden;
+  box-shadow:
+    0 25px 70px
+    rgba(
+      0,
+      0,
+      0,
+      .28
+    ),
+    inset
+    0 1px 0
+    rgba(
+      255,
+      255,
+      255,
+      .025
+    );
+}
+.board-head {
+  padding:
+    17px 18px;
+  border-bottom:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .055
+    );
+  display: flex;
+  align-items:
+    center;
+  justify-content:
+    space-between;
+  gap: 12px;
+}
+.board-title {
+  font-size: 14px;
+  font-weight: 800;
+}
+.board-meta {
+  color: #6e7585;
+  font-size: 10px;
+}
+.user-list {
+  width: 100%;
+}
+/* USER */
+.user-row {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    44px
+    42px
+    minmax(0,1fr)
+    auto;
+  align-items:
+    center;
+  gap: 11px;
+  min-height: 74px;
+  padding:
+    10px 17px;
+  border-bottom:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .035
+    );
+  background:
+    rgba(
+      255,
+      255,
+      255,
+      .008
+    );
+  transition:
+    background .18s ease,
+    transform .18s ease;
+}
+.user-row:last-child {
+  border-bottom: 0;
+}
+.user-row:hover {
+  background:
+    rgba(
+      255,
+      255,
+      255,
+      .035
+    );
+}
+/* TOP 8 */
+.user-row.top8 {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(
+        128,
+        82,
+        255,
+        .17
+      ),
+      rgba(
+        92,
+        64,
+        180,
+        .075
+      ),
+      rgba(
+        255,
+        255,
+        255,
+        .012
+      )
+    );
+  box-shadow:
+    inset
+    3px 0 0
+    rgba(
+      151,
+      106,
+      255,
+      .8
+    );
+}
+/* TOP 8 MOD */
+.user-row.top8.mod {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(
+        220,
+        166,
+        60,
+        .22
+      ),
+      rgba(
+        171,
+        116,
+        32,
+        .08
+      ),
+      rgba(
+        255,
+        255,
+        255,
+        .012
+      )
+    );
+  box-shadow:
+    inset
+    3px 0 0
+    rgba(
+      239,
+      190,
+      83,
+      .95
+    );
+}
+/* MOD OUTSIDE TOP 8 */
+.user-row.mod:not(.top8) {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(
+        61,
+        128,
+        255,
+        .16
+      ),
+      rgba(
+        54,
+        92,
+        180,
+        .065
+      ),
+      rgba(
+        255,
+        255,
+        255,
+        .008
+      )
+    );
+  box-shadow:
+    inset
+    3px 0 0
+    rgba(
+      72,
+      137,
+      255,
+      .85
+    );
+}
+/* RANK */
+.rank {
+  width: 40px;
+  text-align: center;
+  color: #777e8d;
+  font-size: 13px;
+  font-weight: 800;
+}
+.top8 .rank {
+  color: #bca6ff;
+}
+.top8.mod .rank {
+  color: #f1c86a;
+}
+.mod:not(.top8) .rank {
+  color: #79a9ff;
+}
+/* AVATAR */
+.avatar-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+}
+.avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  object-fit: cover;
+  display: block;
+  background: #151821;
+  border:
+    1px solid
+    rgba(
+      255,
+      255,
+      255,
+      .08
+    );
+}
+.mod-icon {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+  width: 19px;
+  height: 19px;
+  display: flex;
+  align-items:
+    center;
+  justify-content:
+    center;
+  border-radius: 6px;
+  background: #397de8;
+  border:
+    2px solid
+    #08090d;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: -.3px;
+  box-shadow:
+    0 3px 12px
+    rgba(
+      40,
+      105,
+      220,
+      .35
+    );
+}
+.top8.mod .mod-icon {
+  background: #d7a53c;
+  color: #17120a;
+  box-shadow:
+    0 3px 14px
+    rgba(
+      220,
+      165,
+      55,
+      .38
+    );
+}
+/* USER INFO */
+.user-info {
+  min-width: 0;
+}
+.username {
+  display: flex;
+  align-items:
+    center;
+  gap: 7px;
+  min-width: 0;
+  color: #edf0f6;
+  font-size: 13px;
+  font-weight: 750;
+}
+.username-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow:
+    ellipsis;
+  white-space:
+    nowrap;
+}
+.top8 .username {
+  color: #fff;
+}
+.mod .username {
+  color: #f3f5fa;
+}
+.given-by {
+  margin-top: 4px;
+  color: #6e7584;
+  font-size: 9px;
+  white-space:
+    nowrap;
+  overflow: hidden;
+  text-overflow:
+    ellipsis;
+}
+.top8.mod .given-by {
+  color: #bd9a55;
+}
+.mod:not(.top8) .given-by {
+  color: #7098d8;
+}
+.gave-to {
+  color: #f5cf68 !important;
+  font-size: 9px;
+}
+/* CHAT */
+.chat-count {
+  text-align: right;
+  min-width: 70px;
+}
+.chat-number {
+  color: #c8ccd5;
+  font-size: 14px;
+  font-weight: 800;
+}
+.top8 .chat-number {
+  color: #c8b7ff;
+}
+.top8.mod .chat-number {
+  color: #f1ca72;
+}
+.mod:not(.top8) .chat-number {
+  color: #80adff;
+}
+
+.chat-label {
+  margin-top: 3px;
+  color: #626978;
+  font-size: 8px;
+  text-transform:
+    uppercase;
+  letter-spacing: 1px;
+}
+/* EMPTY */
+.empty {
+  padding: 55px 20px;
+  text-align: center;
+  color: #626978;
+  font-size: 12px;
+}
+/* FOOTER */
+.footer {
+  padding-top: 14px;
+  text-align: center;
+  color: #505766;
+  font-size: 9px;
+  letter-spacing: .4px;
+}
+/* MOBILE */
+@media (max-width:650px) {
+  .app {
+    width:
+      min(
+        100% - 18px,
+        1120px
+      );
+    padding-top: 18px;
+  }
+  .header {
+    align-items:
+      flex-start;
+  }
+  .title {
+    font-size: 27px;
+  }
+  .subtitle {
+    font-size: 11px;
+  }
+  .stats {
+    gap: 8px;
+  }
+  .stat {
+    min-height: 82px;
+    padding: 13px;
+    border-radius: 15px;
+  }
+  .stat-value {
+    font-size: 19px;
+  }
+  .user-row {
+    grid-template-columns:
+      34px
+      38px
+      minmax(0,1fr)
+      auto;
+    gap: 8px;
+    min-height: 68px;
+    padding:
+      9px 10px;
+  }
+  .rank {
+    width: 34px;
+    font-size: 11px;
+  }
+  .avatar-wrap,
+  .avatar {
+    width: 38px;
+    height: 38px;
+  }
+  .username {
+    font-size: 12px;
+  }
+  .chat-count {
+    min-width: 45px;
+  }
+  .chat-number {
+    font-size: 12px;
+  }
+  
+.chat-label {
+    font-size: 7px;
+  }
+  .given-by {
+    font-size: 8px;
+  }
+  .live-badge {
+    padding:
+      7px 9px;
+    font-size: 9px;
+  }
+}
+@media (max-width:390px) {
+  .stats {
+    grid-template-columns:
+      1fr 1fr 1fr;
+  }
+  .stat-small {
+    display: none;
+  }
+  .stat-value {
+    font-size: 17px;
+  }
+  .user-row {
+    grid-template-columns:
+      30px
+      36px
+      minmax(0,1fr)
+      auto;
+  }
+  .rank {
+    width: 30px;
+  }
+  .avatar-wrap,
+  .avatar {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.search-tools{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+.search-tools input{flex:1;min-width:180px;background:#111522;border:1px solid #292d40;color:#fff;border-radius:14px;padding:13px 15px;font-size:14px;outline:none}
+.search-tools input:focus{border-color:#8b6cff}
+.board-tabs{display:flex;gap:7px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}.board-tabs::-webkit-scrollbar{display:none}.board-tabs button{flex:0 0 auto}
+.board-tabs button{background:#151827;color:#aeb4c8;border:1px solid #292d40;border-radius:999px;padding:9px 13px;font-size:12px;cursor:pointer}
+.board-tabs button.active{background:linear-gradient(120deg,#6044c8,#2764ba);color:#fff;border-color:transparent}
+.user-row{cursor:pointer;transition:transform .18s ease,background .18s ease}
+.user-row:hover{transform:translateY(-2px)}
+.profile-modal{position:fixed;inset:0;background:radial-gradient(circle at 18% 15%,rgba(115,75,255,.18),transparent 35%),radial-gradient(circle at 85% 80%,rgba(235,70,220,.13),transparent 38%),rgba(3,4,12,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);display:none;align-items:center;justify-content:center;padding:14px;z-index:20;overflow-y:auto}
+.profile-modal.open{display:flex}
+.profile-card{position:relative;isolation:isolate;overflow:hidden;width:min(620px,100%);max-height:min(92vh,900px);overflow-y:auto;background:linear-gradient(145deg,rgba(20,22,48,.94),rgba(9,12,29,.96) 58%,rgba(24,13,43,.94));border:1px solid rgba(173,130,255,.58);border-radius:30px;padding:24px;box-shadow:0 0 0 1px rgba(255,255,255,.045) inset,0 28px 100px rgba(0,0,0,.68),0 0 48px rgba(126,77,255,.22),0 0 70px rgba(231,70,218,.12)}
+.profile-card:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 92% 0%,rgba(150,83,255,.28),transparent 34%),radial-gradient(ellipse at 0% 100%,rgba(194,75,255,.19),transparent 34%);}
+.profile-head{display:flex;align-items:center;gap:17px;margin:22px 0 24px;min-width:0}
+.profile-avatar-wrap{position:relative;flex:0 0 88px;width:88px;height:88px}
+.profile-head img{width:88px;height:88px;border-radius:50%;object-fit:cover;border:3px solid transparent;background:linear-gradient(#11152a,#11152a) padding-box,linear-gradient(135deg,#8b6cff,#f06be7,#5b8cff) border-box;box-shadow:0 0 20px rgba(166,103,255,.45)}
+.profile-crown{position:absolute;top:-15px;left:8px;width:30px;height:30px;color:#ffd45e;filter:drop-shadow(0 0 8px rgba(255,194,55,.7))}
+.profile-identity{min-width:0;flex:1}.profile-identity strong{display:block;font-size:clamp(20px,5vw,29px);font-weight:850;letter-spacing:-.5px;overflow-wrap:anywhere;color:#fff;text-shadow:0 2px 18px rgba(150,105,255,.18)}
+.profile-rank-line{color:#aeb4d0;font-size:14px;margin-top:5px}.profile-role{display:inline-flex;align-items:center;gap:7px;margin-top:10px;padding:6px 12px;border-radius:999px;border:1px solid rgba(167,111,255,.55);background:linear-gradient(100deg,rgba(108,66,220,.28),rgba(56,91,190,.17));color:#e5d8ff;font-size:12px;font-weight:750}
+.profile-role svg{width:15px;height:15px}
+.profile-close{position:absolute;right:20px;top:20px;display:inline-flex;align-items:center;gap:8px;background:rgba(37,40,66,.78);border:1px solid rgba(165,135,255,.38);color:#fff;border-radius:999px;padding:10px 15px;font-weight:700;cursor:pointer;backdrop-filter:blur(10px)}.profile-close svg{width:15px;height:15px}
+.profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.profile-stat{position:relative;display:flex;align-items:center;gap:13px;min-width:0;min-height:88px;padding:15px;border-radius:21px;border:1px solid rgba(167,122,255,.42);background:linear-gradient(135deg,rgba(255,255,255,.085),rgba(110,85,190,.075) 55%,rgba(24,26,55,.72));box-shadow:0 8px 24px rgba(0,0,0,.18),0 0 18px rgba(144,91,255,.08) inset;overflow:hidden}
+.profile-stat:after{content:"";position:absolute;right:-20px;bottom:-34px;width:100px;height:70px;border-radius:50%;background:rgba(175,87,255,.13);filter:blur(22px);pointer-events:none}
+.profile-stat-icon{flex:0 0 40px;width:40px;height:40px;display:grid;place-items:center;color:#d78aff;filter:drop-shadow(0 0 8px rgba(204,116,255,.42))}.profile-stat-icon svg{width:31px;height:31px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.profile-stat-copy{min-width:0}.profile-stat small{display:block;color:#c1c4dc;font-size:12px;margin-bottom:4px;text-transform:capitalize}.profile-stat strong{font-size:25px;line-height:1.05;color:#fff;font-weight:850;font-variant-numeric:tabular-nums}
+.profile-section{margin-top:17px;border:1px solid rgba(164,119,255,.35);border-radius:22px;background:linear-gradient(135deg,rgba(255,255,255,.065),rgba(80,65,140,.12));overflow:hidden}
+.profile-section-head{display:flex;align-items:center;gap:10px;padding:15px 17px;color:#fff;font-weight:800;font-size:15px}.profile-section-head svg{width:23px;height:23px;color:#ffc64c;filter:drop-shadow(0 0 7px rgba(255,190,50,.35))}.profile-empty{margin-left:auto;font-size:11px;font-weight:600;color:#d9c9ff;border:1px solid rgba(167,119,255,.38);background:rgba(130,83,220,.16);padding:5px 9px;border-radius:999px}
+.profile-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid rgba(164,119,255,.25);padding:14px 8px}.profile-detail{display:flex;align-items:center;gap:9px;padding:7px 10px;min-width:0}.profile-detail+.profile-detail{border-left:1px solid rgba(164,119,255,.28)}.profile-detail svg{flex:0 0 28px;width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.profile-detail span{display:block;color:#c1c4dc;font-size:11px;white-space:nowrap}.profile-detail strong{display:block;color:#fff;font-size:16px;margin-top:3px}
+.profile-footer-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}.profile-footer-item{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 8px;color:#c5c7dd}.profile-footer-item svg{flex:0 0 32px;width:32px;height:32px;stroke:#b99aff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 7px rgba(172,120,255,.35))}.profile-footer-item small{display:block;font-size:11px}.profile-footer-item strong{display:block;color:#fff;font-size:14px;margin-top:3px}
+@media(max-width:430px){.profile-card{padding:18px;border-radius:25px}.profile-head{gap:12px;margin-top:40px}.profile-avatar-wrap,.profile-head img{width:72px;height:72px}.profile-avatar-wrap{flex-basis:72px}.profile-stat{padding:12px 10px;gap:9px;min-height:78px;border-radius:17px}.profile-stat-icon{flex-basis:30px;width:30px;height:30px}.profile-stat-icon svg{width:25px;height:25px}.profile-stat strong{font-size:22px}.profile-detail-grid{padding:10px 3px}.profile-detail{gap:6px;padding:6px}.profile-detail svg{width:23px;height:23px;flex-basis:23px}.profile-detail span{font-size:10px}.profile-detail strong{font-size:14px}.profile-footer-grid{gap:4px}.profile-footer-item{gap:7px;padding:8px 2px}.profile-footer-item svg{width:25px;height:25px;flex-basis:25px}}
+
+
+/* PODIUM + ADMIN CONTROLS */
+.podium-section{margin:18px 0 20px;padding:18px;border:1px solid rgba(255,255,255,.075);border-radius:20px;background:linear-gradient(145deg,rgba(130,90,255,.10),rgba(50,110,255,.045))}
+.podium-heading{font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#aab2c7;margin-bottom:14px}
+.podium-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
+.podium-card{min-width:0;text-align:center;padding:14px 8px;border:1px solid rgba(255,255,255,.09);border-radius:16px;background:rgba(255,255,255,.035);cursor:pointer;transition:transform .2s,border-color .2s}
+.podium-card:hover{transform:translateY(-3px);border-color:rgba(155,125,255,.55)}
+.podium-card.first{order:2;transform:translateY(-8px);background:linear-gradient(160deg,rgba(255,203,92,.19),rgba(255,255,255,.035));border-color:rgba(233,198,109,.42)}
+.podium-card.second{order:1;background:linear-gradient(160deg,rgba(205,216,230,.15),rgba(255,255,255,.035));border-color:rgba(205,216,230,.34)}
+.podium-card.third{order:3;background:linear-gradient(160deg,rgba(190,125,82,.16),rgba(255,255,255,.035));border-color:rgba(190,125,82,.36)}
+.podium-card.second img{border-color:#cdd8e6}.podium-card.third img{border-color:#be7d52}
+.podium-card.second .podium-rank{color:#cdd8e6}.podium-card.third .podium-rank{color:#d69a70}
+.podium-card img{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.16)}
+.podium-card.first img{width:58px;height:58px;border-color:#e9c66d}
+.podium-rank{font-size:11px;color:#b9a5ff;font-weight:800;margin-bottom:8px}
+.podium-name{display:block;margin:8px auto 4px;font-size:12px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.podium-points{font-size:18px;font-weight:900}.podium-label{font-size:9px;color:#8d95aa;text-transform:uppercase;letter-spacing:1px}
+.admin-tools{margin:12px 0 18px}
+.admin-toggle,.admin-actions button{border:1px solid rgba(150,125,255,.25);border-radius:12px;padding:10px 14px;color:#e9e8ff;background:rgba(125,95,255,.12);font-weight:700}
+.admin-panel{display:none;margin-top:10px;padding:14px;border:1px solid rgba(255,255,255,.08);border-radius:16px;background:rgba(20,23,34,.88);gap:9px}
+.admin-panel.open{display:grid}
+.admin-panel input{width:100%;min-width:0;border:1px solid rgba(255,255,255,.10);border-radius:10px;background:#10131d;color:#fff;padding:11px}
+.admin-actions{display:flex;gap:8px;flex-wrap:wrap}
+.admin-status{font-size:12px;color:#aeb7ca;min-height:16px}
+.user-row{cursor:pointer}
+.user-row.top8{border-color:rgba(137,111,255,.22)}
+.profile-stat{min-width:0}
+.profile-game-stats{grid-column:1/-1;color:#aeb7ca;font-size:12px;line-height:1.7}
+@media(max-width:520px){.podium-grid{gap:6px}.podium-card{padding:11px 5px}.podium-card img{width:40px;height:40px}.podium-card.first img{width:50px;height:50px}.podium-name{font-size:10px}.podium-points{font-size:15px}}
+
+/* PREMIUM COMMUNITY REDESIGN */
+:root{color-scheme:dark}body{background:#070811;background-image:radial-gradient(ellipse at 12% 0%,rgba(111,75,255,.20),transparent 34%),radial-gradient(ellipse at 92% 12%,rgba(40,116,255,.13),transparent 30%)}
+.app{width:min(1160px,calc(100% - 30px));padding:30px 0 54px}.header{align-items:center;margin-bottom:15px}.eyebrow{color:#9b8cff;letter-spacing:3px}.title{font-size:clamp(34px,6vw,52px);letter-spacing:-1.8px;background:linear-gradient(100deg,#fff 20%,#c9c1ff 65%,#8e9dff);-webkit-background-clip:text;background-clip:text;color:transparent}.subtitle{color:#9298ad}.created-by{letter-spacing:2px}.live-badge{border-color:rgba(146,128,255,.25);background:rgba(111,82,255,.10)}
+.mini-live-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin:0 0 15px;border:1px solid rgba(160,151,255,.13);border-radius:14px;background:rgba(255,255,255,.025);color:#858ba1;font-size:10px;letter-spacing:.2px}.mini-live-strip b{color:#e7e8f6;font-size:11px}.mini-live-dot{width:6px;height:6px;border-radius:50%;background:#ff527a;box-shadow:0 0 10px #ff527a}.mini-divider{height:13px;width:1px;background:rgba(255,255,255,.12)}.mini-live-strip .stat-chip-icon{white-space:nowrap;flex:0 0 auto}.mini-live-strip .mini-divider{flex:0 0 1px}.mini-stream-title{flex:1 0 100%;max-width:100%;margin-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#737b91}
+.mvp-card{display:flex;align-items:center;gap:12px;margin:0 0 16px;padding:13px 16px;border:1px solid rgba(245,190,82,.24);border-radius:16px;background:linear-gradient(105deg,rgba(245,190,82,.10),rgba(139,92,246,.08),rgba(14,15,29,.7));box-shadow:0 10px 30px rgba(0,0,0,.16)}.mvp-kicker{flex:0 0 auto;color:#f4cf7b;font-size:10px;font-weight:900;letter-spacing:1.1px;text-transform:uppercase}.mvp-content{display:flex;align-items:center;gap:9px;min-width:0;color:#e8e7f5;font-size:12px;font-weight:800}.mvp-content img{width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid rgba(245,190,82,.55)}.mvp-count{color:#f4cf7b;font-size:10px;font-weight:700}.mvp-empty{color:#858ba1;font-size:10px;font-weight:500}
+.podium-section,.board{border:1px solid rgba(160,151,255,.12);border-radius:22px;background:rgba(14,15,29,.72);padding:18px;box-shadow:0 18px 55px rgba(0,0,0,.22);backdrop-filter:blur(18px)}.podium-heading,.board-title{letter-spacing:.3px}.search-tools{margin-top:18px}.search-tools input{border-radius:14px!important;background:rgba(255,255,255,.04)!important;border:1px solid rgba(255,255,255,.09)!important}.board-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.board-tabs::-webkit-scrollbar{display:none}.board-tabs button{flex:0 0 auto;border-radius:999px!important;white-space:nowrap}.user-row{border-radius:14px!important;border:1px solid rgba(255,255,255,.045);margin:6px 0;background:rgba(255,255,255,.018);transition:transform .18s,border-color .18s}.user-row:hover{transform:translateY(-2px);border-color:rgba(145,123,255,.35)}.user-row.top8{background:linear-gradient(100deg,rgba(112,86,255,.12),rgba(255,255,255,.018))}.profile-card{border:1px solid rgba(162,145,255,.25)!important;border-radius:24px!important;background:linear-gradient(145deg,#191832,#0c1020)!important;box-shadow:0 30px 90px rgba(0,0,0,.6)!important}.footer{color:#626a80}
+@media(max-width:700px){.app{width:calc(100% - 22px);padding-top:20px}.board-tabs{gap:6px}.board-tabs button{padding:8px 10px;font-size:11px}.mini-live-strip{gap:7px;padding:9px 10px}.mini-stream-title{max-width:100%;width:100%;margin-left:0}}
+
+/* LIVE PULSE ANIMATION */
+@keyframes liveRadarPulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 63, 105, 0.75); transform: scale(0.95); }
+  70% { box-shadow: 0 0 0 9px rgba(255, 63, 105, 0); transform: scale(1.08); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 63, 105, 0); transform: scale(0.95); }
+}
+.live-badge.live .live-dot, .mini-live-strip.is-live .mini-live-dot {
+  animation: liveRadarPulse 1.8s infinite ease-out;
+}
+.live-badge.live {
+  border-color: rgba(255, 63, 105, 0.45);
+  background: rgba(255, 63, 105, 0.12);
+  box-shadow: 0 0 20px rgba(255, 63, 105, 0.18);
+}
+
+/* COMPACT FLOATING STATS WITH SVG ICONS */
+.mini-live-strip {
+  position: sticky;
+  top: 10px;
+  z-index: 15;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  background: rgba(15, 17, 32, 0.78);
+  border: 1px solid rgba(160, 151, 255, 0.22);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.stat-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.stat-chip-icon svg {
+  width: 13px;
+  height: 13px;
+  stroke: #9b8cff;
+  flex-shrink: 0;
+}
+
+/* LIVE ACTIVITY FLOATING GLASS POPUPS */
+#chatTickerWrap { display:none !important; }
+#liveActivityOverlay { position:fixed; inset:0; z-index:999; pointer-events:none; overflow:hidden; }
+.live-activity-popup { position:absolute; display:flex; align-items:center; gap:7px; width:max-content; max-width:calc(100vw - 24px); padding:8px 13px; border-radius:999px; border:1px solid rgba(190,180,255,.38); background:rgba(23,25,43,.38); box-shadow:0 8px 28px rgba(0,0,0,.20),inset 0 1px 0 rgba(255,255,255,.20); color:#f8f7ff; opacity:0; white-space:nowrap; overflow:hidden; backdrop-filter:blur(18px) saturate(145%); -webkit-backdrop-filter:blur(18px) saturate(145%); will-change:transform,opacity,filter; }
+.live-activity-popup.enter-left { animation:livePopupFromLeft 1.35s cubic-bezier(.18,.72,.22,1) forwards; }
+.live-activity-popup.enter-right { animation:livePopupFromRight 1.35s cubic-bezier(.18,.72,.22,1) forwards; }
+.live-activity-popup.enter-top { animation:livePopupFromTop 1.35s cubic-bezier(.18,.72,.22,1) forwards; }
+.live-activity-popup.enter-bottom { animation:livePopupFromBottom 1.35s cubic-bezier(.18,.72,.22,1) forwards; }
+.live-activity-popup.leaving { animation:livePopupOut 1.15s ease-in forwards; }
+.live-activity-avatar { width:22px;height:22px;flex:0 0 22px;border-radius:50%;object-fit:cover;background:rgba(255,255,255,.12); }
+.live-activity-user { color:#d6ccff;font-size:11px;font-weight:850;flex:0 0 auto; }
+.live-activity-message { color:#fff;font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0; }
+@keyframes livePopupFromLeft { from { opacity:0;filter:blur(12px);transform:translate3d(-48px,0,0) scale(.97); } to { opacity:1;filter:blur(0);transform:translate3d(0,0,0) scale(1); } }
+@keyframes livePopupFromRight { from { opacity:0;filter:blur(12px);transform:translate3d(48px,0,0) scale(.97); } to { opacity:1;filter:blur(0);transform:translate3d(0,0,0) scale(1); } }
+@keyframes livePopupFromTop { from { opacity:0;filter:blur(12px);transform:translate3d(0,-42px,0) scale(.97); } to { opacity:1;filter:blur(0);transform:translate3d(0,0,0) scale(1); } }
+@keyframes livePopupFromBottom { from { opacity:0;filter:blur(12px);transform:translate3d(0,42px,0) scale(.97); } to { opacity:1;filter:blur(0);transform:translate3d(0,0,0) scale(1); } }
+@keyframes livePopupOut { to { opacity:0;filter:blur(18px);transform:scale(.92); } }
+@media(max-width:520px) { .live-activity-popup { max-width:calc(100vw - 20px);padding:7px 11px; } .live-activity-message {font-size:11px;} }
+@media(prefers-reduced-motion:reduce) { .live-activity-popup,.live-activity-popup.leaving { animation:none;opacity:1;filter:none; } }
+/* 3D / GLASSMORPHISM PODIUM + CROWN & ANIMATED GLOW */
+.podium-grid {
+  perspective: 900px;
+}
+.podium-card {
+  position: relative;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transform-style: preserve-3d;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, border-color 0.28s ease;
+}
+.podium-card:hover {
+  transform: translateY(-6px) rotateX(4deg);
+}
+@keyframes crownFloat {
+  0%, 100% { transform: translateX(-50%) translateY(0px) rotate(-3deg); }
+  50% { transform: translateX(-50%) translateY(-4px) rotate(3deg); }
+}
+@keyframes goldAuraPulse {
+  0%, 100% {
+    box-shadow: 0 16px 40px rgba(245, 185, 66, 0.24), 0 0 18px rgba(255, 203, 92, 0.22), inset 0 1px 0 rgba(255, 232, 165, 0.35);
+    border-color: rgba(255, 210, 105, 0.65);
+  }
+  50% {
+    box-shadow: 0 20px 52px rgba(245, 185, 66, 0.42), 0 0 30px rgba(255, 203, 92, 0.42), inset 0 1px 0 rgba(255, 240, 190, 0.55);
+    border-color: rgba(255, 224, 130, 0.95);
+  }
+}
+.podium-card.first {
+  transform: translateY(-10px) translateZ(14px);
+  background: linear-gradient(155deg, rgba(255, 203, 92, 0.24), rgba(140, 95, 255, 0.08) 55%, rgba(255, 255, 255, 0.04));
+  animation: goldAuraPulse 3s infinite ease-in-out;
+  margin-top: 14px;
+}
+.podium-card.first:hover {
+  transform: translateY(-14px) rotateX(4deg);
+}
+.podium-crown {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 30px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 10px rgba(255, 196, 54, 0.75));
+  animation: crownFloat 2.6s infinite ease-in-out;
+  pointer-events: none;
+}
+.podium-card.second {
+  transform: translateZ(6px);
+  background: linear-gradient(155deg, rgba(205, 216, 230, 0.18), rgba(255, 255, 255, 0.03));
+  box-shadow: 0 12px 30px rgba(180, 200, 225, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.podium-card.third {
+  transform: translateZ(4px);
+  background: linear-gradient(155deg, rgba(205, 133, 82, 0.18), rgba(255, 255, 255, 0.03));
+  box-shadow: 0 12px 30px rgba(190, 125, 82, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+
+.chat-milestone {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 27px;
+  padding: 2px 5px;
+  margin-left: 6px;
+  border-radius: 6px;
+  background: rgba(245, 185, 66, 0.13);
+  border: 1px solid rgba(245, 185, 66, 0.42);
+  color: #f6d889;
+  line-height: 1;
+  vertical-align: middle;
+}
+.chat-milestone strong { font-size: 9px; font-weight: 900; }
+.chat-milestone small { margin-top: 2px; font-size: 6px; font-weight: 800; letter-spacing: .35px; text-transform: uppercase; opacity: .82; }
+.chat-milestone.elite-5k { background: rgba(236, 72, 153, 0.13); border-color: rgba(244, 114, 182, 0.48); color: #f9b8da; }
+.chat-milestone.elite-10k { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.58); color: #bfdbfe; }
+.chat-milestone.elite-20k { background: rgba(245, 185, 66, 0.2); border-color: rgba(255, 220, 120, 0.72); color: #fff0b3; }
+
+/* LIVE TREND INDICATORS (GREEN / RED LIGHT GLOW) */
+.trend-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 1px 3px;
+  border-radius: 5px;
+  font-size: 8px;
+  font-weight: 800;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+.trend-up {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.45);
+}
+.trend-down {
+  color: #fb7185;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.45);
+}
+.trend-pill svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 2.6;
+}
+
+/* ACHIEVEMENT BADGES / MILESTONES ("1000" & MORE) */
+.milestone-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: 4px;
+}
+.milestone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  background: linear-gradient(135deg, rgba(245, 185, 66, 0.22), rgba(139, 92, 246, 0.22));
+  border: 1px solid rgba(245, 185, 66, 0.48);
+  color: #fde68a;
+  box-shadow: 0 0 10px rgba(245, 185, 66, 0.22);
+}
+.milestone-badge.elite-5k {
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.24), rgba(139, 92, 246, 0.28));
+  border-color: rgba(244, 114, 182, 0.55);
+  color: #fbcfe8;
+  box-shadow: 0 0 10px rgba(236, 72, 153, 0.28);
+}
+.milestone-badge svg {
+  width: 9px;
+  height: 9px;
+}
+
+/* PREMIUM ROW DETAILS */
+.username { width:100%; gap:7px; }
+.username-text { flex:0 1 auto; max-width:42%; }
+.username-spacer { flex:1 1 auto; min-width:8px; }
+.chat-milestone { flex-direction:row; align-items:center; gap:4px; min-width:0; padding:4px 7px; margin:0; border-radius:8px; white-space:nowrap; box-shadow:0 0 12px rgba(245,185,66,.12); }
+.chat-milestone svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.chat-milestone strong { font-size:9px; }
+.chat-milestone small { margin:0; font-size:7px; }
+.chat-milestone.elite-5k { box-shadow:0 0 14px rgba(236,72,153,.2); }
+.chat-milestone.elite-10k { box-shadow:0 0 16px rgba(96,165,250,.24); }
+.chat-milestone.elite-20k { box-shadow:0 0 18px rgba(245,185,66,.3); }
+.trend-pill { flex:0 0 auto; margin-left:0; padding:3px 6px; gap:3px; font-size:10px; font-weight:950; border-radius:7px; white-space:nowrap; }
+.premium-mod-icon { display:flex!important; align-items:center; justify-content:center; }
+.mod-icon.premium-mod-icon { width:21px; height:21px; border-radius:7px; background:linear-gradient(145deg,#fff0b0,#d99a32 55%,#8d5a13); color:#261704; border:1px solid rgba(255,239,177,.8); box-shadow:0 0 13px rgba(245,185,66,.42), inset 0 1px 2px rgba(255,255,255,.65); }
+.premium-mod-icon svg { width:15px; height:15px; fill:currentColor; stroke:#fff2c6; stroke-width:1.2; stroke-linecap:round; stroke-linejoin:round; }
+.chat-number { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+.metric-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; font-size:12px; color:#a99aff; filter:drop-shadow(0 0 5px rgba(169,154,255,.35)); }
+.title { background:linear-gradient(100deg,#fff 5%,#d9caff 48%,#9e8cff 85%); -webkit-background-clip:text; background-clip:text; color:transparent; text-shadow:0 8px 28px rgba(137,111,255,.18); letter-spacing:-1.1px; }
+.eyebrow { color:#c4b5fd; letter-spacing:3px; font-weight:900; }
+@media(max-width:520px){ .username-text{max-width:36%;font-size:12px}.chat-milestone{padding:3px 5px;gap:3px}.chat-milestone svg{width:10px;height:10px}.chat-milestone strong{font-size:8px}.chat-milestone small{font-size:6px}.trend-pill{font-size:9px;padding:3px 5px}.username{gap:5px}.metric-icon{width:13px;font-size:10px} }
+
+
+/* premium row alignment and icon details */
+.username { display:flex; align-items:center; min-width:0; }
+.username-text { flex:0 1 auto; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.username-spacer { flex:1 1 auto; min-width:6px; }
+.chat-milestone { flex:0 0 auto; flex-direction:row; align-items:center; gap:4px; }
+.chat-milestone svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; }
+.trend-pill { display:inline-flex; align-items:center; justify-content:center; gap:3px; min-width:27px; }
+.trend-pill svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.mod-icon.premium-mod-icon { display:flex; align-items:center; justify-content:center; }
+.mod-icon.premium-mod-icon svg { width:15px; height:15px; }
+.metric-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; margin-right:5px; }
+
+/* requested compact milestone + accurate rank movement */
+.username { flex-wrap: wrap; }
+.username-text { flex: 0 1 auto; max-width: none !important; min-width: 0; overflow: visible !important; text-overflow: clip !important; white-space: normal !important; overflow-wrap: anywhere; }
+.username-spacer { flex: 1 1 8px; min-width: 8px; }
+.chat-milestone { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 2px 4px; margin: 0; border-radius: 5px; line-height: 1; white-space: nowrap; }
+.chat-milestone strong { font-size: 8px; font-weight: 900; }
+.chat-milestone small { display: none !important; }
+.chat-milestone .milestone-sparkle { font-size: 10px; line-height: 1; font-weight: 900; }
+.trend-pill { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; font-size: 10px; line-height: 1; font-weight: 900; white-space: nowrap; }
+.trend-pill .trend-arrow { font-size: 15px; line-height: 1; font-weight: 900; }
+.trend-up { color: #34d399; }
+.trend-down { color: #fb7185; }
+@media(max-width:520px) { .username-text { max-width: none !important; font-size: 12px; } .chat-milestone { padding: 2px 4px; } .chat-milestone strong { font-size: 8px; } .chat-milestone .milestone-sparkle { font-size: 9px; } .trend-pill { font-size: 9px; } .trend-pill .trend-arrow { font-size: 14px; } }
+
+/* COMPACT SINGLE-LINE CATEGORY TABS */
+.board-tabs{
+  display:grid!important;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  align-items:stretch;
+  gap:5px!important;
+  width:100%;
+  min-width:0;
+  overflow:visible!important;
+  white-space:normal;
+}
+.board-tabs button{
+  display:flex!important;
+  flex-direction:row!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:4px!important;
+  min-width:0!important;
+  width:100%;
+  padding:7px 2px!important;
+  border-radius:12px!important;
+  white-space:nowrap!important;
+  font-size:9px!important;
+  line-height:1!important;
+  font-weight:750;
+  letter-spacing:-.15px;
+}
+.board-tabs .tab-icon{
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  font-size:21px;
+  line-height:1;
+  font-weight:800;
+}
+.board-tabs .tab-label{display:inline-block;min-width:0;font-size:9px;line-height:1;}
+.board-tabs .tab-icon{font-family:Arial,-apple-system,BlinkMacSystemFont,sans-serif;font-size:22px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;min-width:21px;}
+@media(max-width:520px){.board-tabs .tab-icon{font-size:21px;min-width:20px;}}
+.board-tabs .tab-points{color:#B69CFF}
+.board-tabs .tab-gems{color:#F5C96A}
+.board-tabs .tab-xp{color:#75B9FF}
+.board-tabs .tab-level{color:#75D6B0}
+.board-tabs .tab-mods{color:#F08BCB}
+.board-tabs button.active .tab-label{color:#fff}
+@media(max-width:520px){
+  .board-tabs{gap:4px!important}
+  .board-tabs button{gap:3px!important;padding:8px 1px!important;border-radius:10px!important}
+  .board-tabs .tab-icon{font-size:20px}
+  .board-tabs .tab-label{font-size:8px;letter-spacing:-.25px}
+}
+
+.trend-pill .trend-arrow { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; }
+.trend-pill .trend-arrow svg { display:block; width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
+.podium-rank .trend-pill { margin-left:5px; vertical-align:middle; }
+@media(max-width:520px) { .trend-pill .trend-arrow, .trend-pill .trend-arrow svg { width:12px; height:12px; } }
+.rank-stack { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+.rank-mode-icon { font-size:12px; line-height:1; opacity:.9; }
+
+.header-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.viewer-login{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;max-width:220px;padding:0 13px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.055);color:#f5f7fb;font-size:11px;font-weight:800;letter-spacing:.3px;cursor:pointer;transition:background .2s,border-color .2s,transform .2s}
+.viewer-login:hover{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.25);transform:translateY(-1px)}
+.viewer-login svg{width:17px;height:17px;fill:#ff3045;flex:0 0 17px}.viewer-login span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.viewer-login.signed-in{border-color:rgba(52,211,153,.35);color:#86efac}
+@media(max-width:520px){.header{align-items:center;gap:8px}.header-actions{gap:6px}.viewer-login{min-height:36px;max-width:145px;padding:0 10px;font-size:10px}.viewer-login svg{width:15px;height:15px;flex-basis:15px}.viewer-login span{max-width:105px}.live-badge{padding:7px 9px;font-size:9px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="header">
+<div class="brand">
+<div class="eyebrow">
+live analytics
+</div>
+<h1 class="title">
+Top Chat
+</h1>
+<div class="created-by">
+created by lee
+</div>
+<div class="subtitle">
+real-time live chat leaderboard
+</div>
+</div>
+<div class="header-actions">
+<button id="viewerLogin" class="viewer-login" type="button" aria-label="Sign in with YouTube" title="Sign in with YouTube">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8Z"/><path d="m9.6 15.5 6.2-3.5-6.2-3.5z" fill="#08090d" stroke="none"/></svg>
+  <span id="viewerLoginLabel">Sign in</span>
+</button>
+<div id="liveBadge" class="live-badge">
+<span class="live-dot"></span>
+<span id="liveText">
+offline
+</span>
+</div>
+</div>
+</header>
+<section class="mini-live-strip" id="miniLiveStrip" aria-label="stream summary">
+<span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><b id="watching">—</b> watching</span>
+  <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><b id="chatters">—</b> chatters</span>
+  <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><b id="duration">—</b> duration</span>
+  <span class="mini-stream-title" id="streamTitle">loading stream…</span>
+</section>
+<div id="liveActivityOverlay" aria-live="polite" aria-atomic="false"></div>
+<section class="podium-section">
+  <div class="podium-heading">top 3 chatters</div>
+  <div id="topPodium" class="podium-grid"></div>
+</section>
+<section class="mvp-card" id="mvpCard" aria-label="mvp of the day">
+  <div class="mvp-kicker">mvp of the day</div>
+  <div class="mvp-content" id="mvpContent"><span class="mvp-empty">waiting for today's top chatter...</span></div>
+</section>
+<div class="search-tools">
+<input id="viewerSearch" type="search" placeholder="Search name" autocomplete="off">
+<div class="board-tabs" id="boardTabs" aria-label="leaderboard categories">
+<button class="active" data-mode="points" aria-label="chat points"><span class="tab-icon tab-points" aria-hidden="true">⟡</span><span class="tab-label">points</span></button>
+<button data-mode="gems" aria-label="gems"><span class="tab-icon tab-gems" aria-hidden="true">◈</span><span class="tab-label">gems</span></button>
+<button data-mode="xp" aria-label="xp"><span class="tab-icon tab-xp" aria-hidden="true">ϟ</span><span class="tab-label">xp</span></button>
+<button data-mode="level" aria-label="level"><span class="tab-icon tab-level" aria-hidden="true">♛</span><span class="tab-label">level</span></button>
+<button data-mode="mods" aria-label="moderators"><span class="tab-icon tab-mods" aria-hidden="true">⛨</span><span class="tab-label">mods</span></button>
+</div>
+</div>
+<section class="board" id="leaderboard">
+<div class="board-head">
+<div class="board-title">
+all chatters
+</div>
+<div
+  id="updated"
+  class="board-meta"
+>
+updating...
+</div>
+</div>
+<div
+  id="userList"
+  class="user-list"
+>
+<div class="empty">
+loading leaderboard...
+</div>
+</div>
+</section>
+<div class="profile-modal" id="profileModal">
+<div class="profile-card">
+<button class="profile-close" id="profileClose"><span>Close</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+<div class="profile-head"><div class="profile-avatar-wrap"><img id="profileAvatar" alt=""><svg id="profileCrown" class="profile-crown" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-11 5.5 4.5L12 4l2.5 7.5L20 7l2 11H2Z" fill="currentColor"/><path d="M3 20h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div><div class="profile-identity"><strong id="profileName"></strong><div id="profileRank" class="profile-rank-line"></div><div id="profileRole" class="profile-role"></div></div></div>
+<div class="profile-grid" id="profileStats"></div>
+<div id="profileAchievements"></div>
+<div id="profileFooter" class="profile-footer-grid"></div>
+</div></div>
+<div class="footer">
+crafted by lee
+</div>
+</div>
+<script src="/dashboard.js" defer></script>
+</body>
+</html>`;;
+
+// Dashboard client code.
+const DASHBOARD_JS = "(function () {\n  // Temporary browser-side diagnostics: visible status proves whether this script runs.\n  var diagnosticUpdated = document.getElementById(\"updated\");\n  if (diagnosticUpdated) diagnosticUpdated.textContent = \"dashboard script running...\";\n  var REFRESH_MS =\n    30000;\n  var lastData = null;\n  var activeBoardMode = \"points\";\n  var searchTerm = \"\";\n  var previousRanks = {};\n  var previousPodiumRanks = {};\n  try {\n    previousPodiumRanks = JSON.parse(localStorage.getItem(\"topchat_prev_podium_ranks_v1\") || \"{}\") || {};\n  } catch (e) { previousPodiumRanks = {}; }\n  try {\n    previousRanks = JSON.parse(localStorage.getItem(\"topchat_prev_ranks\") || \"{}\") || {};\n  } catch (e) {\n    previousRanks = {};\n  }\n  function getTrendHtml(user) {\n    var movement = String(user.rankMovement || \"\");\n    if (movement !== \"up\" && movement !== \"down\") return \"\";\n    var up = movement === \"up\";\n    var icon = up\n      ? '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 17 17 7\"></path><path d=\"M7 7h10v10\"></path></svg>'\n      : '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 7 17 17\"></path><path d=\"M7 17h10V7\"></path></svg>';\n    var delta = Math.abs(Number(user.rankMovementDelta || 0));\n    var signedDelta = (up ? \"+\" : \"-\") + delta;\n    return '<span class=\"trend-pill ' + (up ? 'trend-up' : 'trend-down') + '\\\" title=\"rank movement today\"><span class=\"trend-arrow\">' + icon + '</span><b>' + signedDelta + '</b></span>';\n  }\n  function getChatMilestoneHtml(user) {\n    var chats = Number(user.chatCount || 0);\n    if (chats >= 20000) {\n      return '<span class=\"chat-milestone elite-20k\" title=\"20000+ chats\"><span class=\"milestone-sparkle\" aria-hidden=\"true\">✧</span><strong>20k+</strong></span>';\n    }\n    if (chats >= 10000) {\n      return '<span class=\"chat-milestone elite-10k\" title=\"10000+ chats\"><span class=\"milestone-sparkle\" aria-hidden=\"true\">✧</span><strong>10k+</strong></span>';\n    }\n    if (chats >= 5000) {\n      return '<span class=\"chat-milestone elite-5k\" title=\"5000+ chats\"><span class=\"milestone-sparkle\" aria-hidden=\"true\">✧</span><strong>5k+</strong></span>';\n    }\n    if (chats >= 1000) {\n      return '<span class=\"chat-milestone\" title=\"1000+ chats\"><span class=\"milestone-sparkle\" aria-hidden=\"true\">✧</span><strong>1k+</strong></span>';\n    }\n    return \"\";\n  }\n  function getMilestoneBadgesHtml(user) {\n    var badges = [];\n    if (Array.isArray(user.achievements) && user.achievements.length > 0) {\n      var firstAch = typeof user.achievements[0] === \"string\" ? user.achievements[0] : (user.achievements[0].name || user.achievements[0].title || \"\");\n      var normalized = String(firstAch || \"\").trim().toLowerCase().replace(/[ _]+/g, \"-\");\n      if (firstAch && normalized !== \"first-chat\" && normalized !== \"firstchat\") {\n        badges.push('<span class=\"milestone-badge\" title=\"achievement\">' + escapeHtml(firstAch) + '</span>');\n      }\n    }\n    return badges.length ? '<span class=\"milestone-badges\">' + badges.join(\"\") + '</span>' : \"\";\n  }\n  function renderMvp(mvp) {\n    var root = document.getElementById(\"mvpContent\");\n    if (!root) return;\n    if (!mvp || !mvp.username) {\n      root.innerHTML = '<span class=\"mvp-empty\">waiting for today\\'s top chatter...</span>';\n      return;\n    }\n    var avatar = mvp.profile_image_url || fallbackAvatar(mvp.username);\n    root.innerHTML = '<img src=\"' + escapeHtml(avatar) + '\" alt=\"\" onerror=\"this.style.display=&quot;none&quot;\">' +\n      '<span>' + escapeHtml(mvp.username) + '</span>' +\n      '<span class=\"mvp-count\">' + formatNumber(mvp.chat_count) + ' chats today</span>';\n  }\n  var seenActivityIds = Object.create(null);\n  var activityQueue = [];\n  var activityBootstrapQueue = [];\n  var activityBusy = false;\n  var activityBootstrapped = false;\n  var activityCycle = [];\n  var activityCycleIndex = 0;\n  function isCustomYoutubeEmojiMessage(message) {\n    return /:[a-z0-9_+-]+:/i.test(String(message || \"\"));\n  }\n  function activityMessageKey(m) {\n    return [m.username || \"\", m.message_text || \"\", m.published_at || \"\"].join(\"|\");\n  }\n  function popupPosition(popup) {\n    var margin = 12;\n    var rect = popup.getBoundingClientRect();\n    var width = Math.min(rect.width || popup.offsetWidth || 220, Math.max(1, window.innerWidth - margin * 2));\n    var height = rect.height || popup.offsetHeight || 40;\n    var maxX = Math.max(margin, window.innerWidth - width - margin);\n    var maxY = Math.max(margin, window.innerHeight - height - margin);\n    var x = margin + Math.random() * Math.max(0, maxX - margin);\n    var y = margin + Math.random() * Math.max(0, maxY - margin);\n    return {left:Math.round(x),top:Math.round(y)};\n  }\n  function showActivityPopup(m, done) {\n    var overlay = document.getElementById(\"liveActivityOverlay\");\n    if (!overlay) { done(); return; }\n    var popup = document.createElement(\"div\");\n    var directions = [\"enter-left\",\"enter-right\",\"enter-top\",\"enter-bottom\"];\n    popup.className = \"live-activity-popup \" + directions[Math.floor(Math.random() * directions.length)];\n    var avatar = m.profile_image_url || fallbackAvatar(m.username);\n    var img = document.createElement(\"img\"); img.className = \"live-activity-avatar\"; img.alt = \"\"; img.src = avatar;\n    img.addEventListener(\"error\",function(){img.src=fallbackAvatar(m.username);},{once:true});\n    var user = document.createElement(\"span\"); user.className = \"live-activity-user\"; user.textContent = \"@\" + (m.username || \"viewer\");\n    var message = document.createElement(\"span\"); message.className = \"live-activity-message\"; message.textContent = m.message_text || \"\";\n    popup.appendChild(img); popup.appendChild(user); popup.appendChild(message); overlay.appendChild(popup);\n    var pos = popupPosition(popup);\n    popup.style.left = pos.left + \"px\"; popup.style.top = pos.top + \"px\";\n    // Keep one popup on screen; finish the full dissolve before starting the next.\n    window.setTimeout(function(){\n      popup.classList.add(\"leaving\");\n      window.setTimeout(function(){\n        if (popup.parentNode) popup.parentNode.removeChild(popup);\n        done();\n      }, 1160);\n    }, 2700);\n  }\n  function pumpActivityQueue() {\n    if (activityBusy) return;\n    var next = null;\n    // Fresh messages always take the next available slot.\n    if (activityQueue.length) {\n      next = activityQueue.shift();\n    } else if (activityBootstrapQueue.length) {\n      next = activityBootstrapQueue.shift();\n    } else if (activityCycle.length) {\n      next = activityCycle[activityCycleIndex % activityCycle.length];\n      activityCycleIndex++;\n    }\n    if (!next) return;\n    activityBusy = true;\n    showActivityPopup(next, function(){activityBusy=false;pumpActivityQueue();});\n  }\n  function renderTicker(messages) {\n    var valid = (Array.isArray(messages) ? messages : []).filter(function(m){\n      return m && String(m.message_text || \"\").trim() && !isCustomYoutubeEmojiMessage(m.message_text);\n    });\n    if (!activityBootstrapped) {\n      activityCycle = valid.slice(-10);\n      activityCycleIndex = 0;\n      // Show the latest ten once in order, then repeat them continuously.\n      activityBootstrapQueue = activityCycle.slice();\n      valid.forEach(function(m){seenActivityIds[activityMessageKey(m)] = true;});\n      activityBootstrapped = true;\n    } else {\n      var freshMessages = [];\n      valid.forEach(function(m){\n        var key = activityMessageKey(m);\n        if (!seenActivityIds[key]) {\n          seenActivityIds[key] = true;\n          freshMessages.push(m);\n        }\n      });\n      if (freshMessages.length) activityQueue = activityQueue.concat(freshMessages);\n    }\n    var keys = Object.keys(seenActivityIds);\n    if (keys.length > 500) keys.slice(0,keys.length-300).forEach(function(k){delete seenActivityIds[k];});\n    pumpActivityQueue();\n  }\n  function escapeHtml(value) {\n    return String(\n      value == null\n        ? \"\"\n        : value\n    )\n      .replace(\n        /&/g,\n        \"&amp;\"\n      )\n      .replace(\n        /</g,\n        \"&lt;\"\n      )\n      .replace(\n        />/g,\n        \"&gt;\"\n      )\n      .replace(\n        /\"/g,\n        \"&quot;\"\n      )\n      .replace(\n        /'/g,\n        \"&#039;\"\n      );\n  }\n  function formatNumber(value) {\n    return Number(\n      value || 0\n    ).toLocaleString();\n  }\n  function formatDuration(\n    startTime\n  ) {\n    if (!startTime) {\n      return \"—\";\n    }\n    var start =\n      new Date(\n        startTime\n      ).getTime();\n    if (\n      !Number.isFinite(start)\n    ) {\n      return \"—\";\n    }\n    var diff =\n      Math.max(\n        0,\n        Date.now() - start\n      );\n    var totalMinutes =\n      Math.floor(\n        diff / 60000\n      );\n    var days =\n      Math.floor(\n        totalMinutes / 1440\n      );\n    var hours =\n      Math.floor(\n        (totalMinutes % 1440) /\n        60\n      );\n    var minutes =\n      totalMinutes % 60;\n    if (days > 0) {\n      return (\n        days +\n        \"d \" +\n        hours +\n        \"h\"\n      );\n    }\n    if (hours > 0) {\n      return (\n        hours +\n        \"h \" +\n        minutes +\n        \"m\"\n      );\n    }\n    return minutes + \"m\";\n  }\n  function formatUpdated(\n    value\n  ) {\n    if (!value) {\n      return \"updating...\";\n    }\n    var date =\n      new Date(value);\n    if (\n      !Number.isFinite(\n        date.getTime()\n      )\n    ) {\n      return \"updating...\";\n    }\n    return (\n      \"updated \" +\n      date.toLocaleTimeString(\n        \"en-IN\",\n        {\n          timeZone:\n            \"Asia/Kolkata\",\n          hour:\n            \"2-digit\",\n          minute:\n            \"2-digit\",\n          hour12:\n            true\n        }\n      )\n    );\n  }\n  function fallbackAvatar(\n    username\n  ) {\n    var text =\n      String(\n        username || \"?\"\n      )\n        .trim()\n        .charAt(0)\n        .toUpperCase();\n    return (\n      \"data:image/svg+xml;charset=UTF-8,\" +\n      encodeURIComponent(\n        '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">' +\n        '<rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#151821\"/>' +\n        '<text x=\"50\" y=\"57\" text-anchor=\"middle\" fill=\"#8f96a8\" font-size=\"38\" font-family=\"Arial\">' +\n        text +\n        \"</text>\" +\n        \"</svg>\"\n      )\n    );\n  }\n  function renderUsers(users) {\n    users = (users || []).slice();\n    if (activeBoardMode === \"gems\") users.sort(function(a,b){return (b.gems||0)-(a.gems||0);});\n    else if (activeBoardMode === \"xp\") users.sort(function(a,b){return (b.xp||0)-(a.xp||0);});\n    else if (activeBoardMode === \"level\") users.sort(function(a,b){return (b.level||0)-(a.level||0);});\n    else if (activeBoardMode === \"mods\") users = users.filter(function(u){return !!u.isModerator;});\n    else users.sort(function(a,b){return (b.chatPoints||0)-(a.chatPoints||0);});\n    if (searchTerm) users = users.filter(function(u){return String(u.username||\"\").toLowerCase().includes(searchTerm);});\n    var container =\n      document.getElementById(\n        \"userList\"\n      );\n    if (\n      !users ||\n      !users.length\n    ) {\n      container.innerHTML =\n        '<div class=\"empty\">' +\n        \"no chatters yet\" +\n        \"</div>\";\n      return;\n    }\n    var html = \"\";\n    users.forEach(\n      function (user, displayIndex) {\n        var rank = Number(user.rank) || (displayIndex + 1);\n        var isTop8 =\n          !!user.isTop8;\n        var isMod =\n          !!user.isModerator;\n        var classes =\n          \"user-row\";\n        if (isTop8) {\n          classes +=\n            \" top8\";\n        }\n        if (isMod) {\n          classes +=\n            \" mod\";\n        }\n        var avatar =\n          user.profileImageUrl ||\n          fallbackAvatar(\n            user.username\n          );\n        var modIcon =\n          \"\";\n        if (isMod) {\n          modIcon =\n            '<span class=\"mod-icon premium-mod-icon\" title=\"moderator\" aria-label=\"moderator\"><svg viewBox=\"0 0 24 24\"><path d=\"M12 2 20 5v6c0 5-3.4 8.7-8 11-4.6-2.3-8-6-8-11V5z\"/><path d=\"m8.5 12 2.2 2.2 4.8-5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></span>';\n        }\n        var moderatorLabels = \"\";\n        if (isMod && user.moderatorGivenBy) {\n          moderatorLabels += '<div class=\"given-by\">give by: ' + escapeHtml(user.moderatorGivenBy) + '</div>';\n        }\n        if (Array.isArray(user.moderatorGaveTo) && user.moderatorGaveTo.length) {\n          var uniqueGaveTo = [];\n          var seenGaveTo = {};\n          user.moderatorGaveTo.forEach(function (name) {\n            var cleanName = String(name || \"\").trim().replace(/^@+/, \"\");\n            var key = cleanName.toLowerCase();\n            if (cleanName && !seenGaveTo[key]) {\n              seenGaveTo[key] = true;\n              uniqueGaveTo.push(cleanName);\n            }\n          });\n          if (uniqueGaveTo.length) {\n            moderatorLabels += '<div class=\"gave-to\">gave to: ' + uniqueGaveTo.map(escapeHtml).join(\", \") + '</div>';\n          }\n        }\n        html +=\n          '<div class=\"' +\n          classes +\n          '\">' +\n          '<div class=\"rank rank-stack\">' +\n          '<span class=\"rank-mode-icon\" aria-hidden=\"true\">' + (activeBoardMode === \"gems\" ? \"◈\" : activeBoardMode === \"xp\" ? \"ϟ\" : activeBoardMode === \"level\" ? \"♛\" : activeBoardMode === \"mods\" ? \"⛨\" : \"⟡\") + '</span>' +\n          '<span class=\"rank-number\">#' + rank + '</span>' +\n          \"</div>\" +\n          '<div class=\"avatar-wrap\">' +\n          '<img ' +\n          'class=\"avatar\" ' +\n          'src=\"' +\n          escapeHtml(\n            avatar\n          ) +\n          '\" ' +\n          'alt=\"\" ' +\n          'loading=\"lazy\" ' +\n          \">\" +\n          modIcon +\n          \"</div>\" +\n          '<div class=\"user-info\">' +\n          '<div class=\"username\">' +\n          '<span class=\"username-text\">' +\n          escapeHtml(\n            user.username\n          ) +\n          \"</span>\" +\n          '<span class=\"username-spacer\"></span>' +\n          getChatMilestoneHtml(user) +\n          getTrendHtml(user) +\n          getMilestoneBadgesHtml(user) +\n          \"</div>\" +\n          moderatorLabels +\n          '<div class=\"level-progress\" title=\"level progress\"><span style=\"width:' +\n          Math.max(0, Math.min(100, (Number(user.xp || 0) % 10) * 10)) +\n          '%\"></span></div>' +\n          \"</div>\" +\n          '<div class=\"chat-count\">' +\n          '<div class=\"chat-number\"><span class=\"metric-icon\" aria-hidden=\"true\">' + (activeBoardMode === \"gems\" ? \"◆\" : activeBoardMode === \"xp\" ? \"✦\" : activeBoardMode === \"level\" ? \"▰\" : activeBoardMode === \"mods\" ? \"♛\" : \"✧\") + '</span>' +\n          formatNumber(\n            activeBoardMode === \"gems\" ? user.gems :\n            activeBoardMode === \"xp\" ? user.xp :\n            activeBoardMode === \"level\" ? user.level :\n            activeBoardMode === \"mods\" ? (user.isModerator ? 1 : 0) :\n            user.chatPoints\n          ) +\n          \"</div>\" +\n          '<div class=\"chat-label\">' +\n          (activeBoardMode === \"gems\" ? \"gems\" : activeBoardMode === \"xp\" ? \"xp\" : activeBoardMode === \"level\" ? \"level\" : activeBoardMode === \"mods\" ? \"moderator\" : \"points\") +\n          \"</div>\" +\n          \"</div>\" +\n          \"</div>\";\n      }\n    );\n    container.innerHTML = html;\n    container.querySelectorAll(\"img.avatar\").forEach(function(img, index) {\n      img.addEventListener(\"error\", function() {\n        var row = img.closest(\".user-row\");\n        var label = row ? row.querySelector(\".username-text\") : null;\n        img.src = fallbackAvatar(label ? label.textContent : \"?\");\n      }, { once: true });\n    });\n    container.querySelectorAll(\".user-row\").forEach(function(row, index) {\n      row.addEventListener(\"click\", function() {\n        var user = users[index];\n        if (user) openProfile(user);\n      });\n    });\n  }\n  function renderPodium(users) {\n    var metric = activeBoardMode === \"gems\" ? \"gems\" :\n      activeBoardMode === \"xp\" ? \"xp\" :\n      activeBoardMode === \"level\" ? \"level\" : \"chatPoints\";\n    var metricLabel = activeBoardMode === \"gems\" ? \"gems\" :\n      activeBoardMode === \"xp\" ? \"xp\" :\n      activeBoardMode === \"level\" ? \"level\" : \"chat points\";\n    var heading = document.querySelector(\".podium-heading\");\n    if (heading) heading.textContent = \"top 3 \" + (metric === \"chatPoints\" ? \"chatters\" : metricLabel);\n    var top = (users || []).slice().sort(function(a,b){\n      return (Number(b[metric]) || 0) - (Number(a[metric]) || 0);\n    }).slice(0,3);\n    var root = document.getElementById(\"topPodium\");\n    if (!root) return;\n    if (!top.length) { root.innerHTML = '<div class=\"empty\">no chatters yet</div>'; return; }\n    var podiumPrevious = previousPodiumRanks[activeBoardMode] || {};\n    var podiumNext = {};\n    var classes = [\"first\",\"second\",\"third\"];\n    var labels = [\"1st\",\"2nd\",\"3rd\"];\n    var crownSvg = '<div class=\"podium-crown\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" width=\"28\" height=\"22\" fill=\"#ffd15c\" stroke=\"#f59e0b\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M2 18L4 7l5.5 4.5L12 4l2.5 7.5L20 7l2 11H2z\"/><rect x=\"3\" y=\"19\" width=\"18\" height=\"2.2\" rx=\"1\" fill=\"#fbbf24\"/></svg></div>';\n    root.innerHTML = top.map(function(user,index){\n      var key = String(user.username || \"\").toLowerCase();\n      var currentRank = index + 1;\n      var previousRank = Number(podiumPrevious[key] || 0);\n      var delta = previousRank ? previousRank - currentRank : 0;\n      var trend = \"\";\n      if (delta) {\n        var movedUp = delta > 0;\n        var icon = movedUp\n          ? '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 19V5M5 12l7-7 7 7\"/></svg>'\n          : '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 5v14m7-7-7 7-7-7\"/></svg>';\n        trend = '<span class=\"trend-pill ' + (movedUp ? \"trend-up\" : \"trend-down\") + '\" title=\"podium rank movement\"><span class=\"trend-arrow\">' + icon + '</span><b>' + (movedUp ? \"+\" : \"-\") + Math.abs(delta) + '</b></span>';\n      }\n      if (key) podiumNext[key] = currentRank;\n      return '<div class=\"podium-card '+classes[index]+'\" data-user=\"'+escapeHtml(user.username)+'\">' +\n        (index === 0 ? crownSvg : '') +\n        '<div class=\"podium-rank\">'+labels[index]+trend+'</div>' +\n        '<img src=\"'+escapeHtml(user.profileImageUrl || fallbackAvatar(user.username))+'\" alt=\"\" loading=\"lazy\">' +\n        '<span class=\"podium-name\">'+escapeHtml(user.username)+'</span>' +\n        '<div class=\"podium-points\">'+formatNumber(user[metric])+'</div><div class=\"podium-label\">'+metricLabel+'</div></div>';\n    }).join(\"\");\n    root.querySelectorAll(\".podium-card\").forEach(function(card,index){\n      card.addEventListener(\"click\",function(){ if(top[index]) openProfile(top[index]); });\n      var img=card.querySelector(\"img\"); img.addEventListener(\"error\",function(){img.src=fallbackAvatar(top[index].username);},{once:true});\n    });\n    previousPodiumRanks[activeBoardMode] = podiumNext;\n    try { localStorage.setItem(\"topchat_prev_podium_ranks_v1\", JSON.stringify(previousPodiumRanks)); } catch (e) {}\n  }\n  function profileIcon(name) {\n    var paths = {\n      points:'<path d=\"M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z\"/><path d=\"M7 10h.01M12 10h.01M17 10h.01\"/>',\n      chats:'<path d=\"M4 5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z\"/><path d=\"M9 19h8l4 2v-3a2 2 0 0 0 1-2v-5a2 2 0 0 0-2-2h-2\"/>',\n      gems:'<path d=\"m6 3-4 6 10 12L22 9l-4-6H6Z\"/><path d=\"m2 9 20 0M6 3l3 6 3 12 3-12 3-6\"/>',\n      xp:'<path d=\"m13 2-9 12h7l-1 8 10-13h-7l0-7Z\"/>',\n      level:'<path d=\"m12 3 9 5-9 5-9-5 9-5Z\"/><path d=\"m3 12 9 5 9-5M3 16l9 5 9-5\"/>',\n      games:'<path d=\"M6 8h12a4 4 0 0 1 3.8 5l-1.2 4a2 2 0 0 1-3.3 1l-3-2H9l-3 2a2 2 0 0 1-3.3-1l-1.2-4A4 4 0 0 1 6 8Z\"/><path d=\"M7 11v4M5 13h4M16 12h.01M19 14h.01\"/>',\n      trophy:'<path d=\"M8 4h8v5a4 4 0 0 1-8 0V4Z\"/><path d=\"M8 6H4v2a4 4 0 0 0 4 4M16 6h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8M9 18h6\"/>',\n      flame:'<path d=\"M12 22c4 0 7-3 7-7 0-3-2-5-4-7 0 3-1 4-2 4 0-5-3-8-5-10 0 5-4 8-4 13 0 4 3 7 8 7Z\"/>',\n      message:'<path d=\"M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z\"/><path d=\"M7 10h.01M12 10h.01M17 10h.01\"/>',\n      shield:'<path d=\"m12 2 8 3v6c0 5-3.4 8.7-8 11-4.6-2.3-8-6-8-11V5l8-3Z\"/><path d=\"m8.5 12 2.2 2.2 4.8-5\"/>',\n      chart:'<path d=\"M4 20V13M10 20V8M16 20V4M22 20H2\"/>',\n      user:'<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/>'\n    };\n    return '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">' + (paths[name] || paths.user) + '</svg>';\n  }\n  function openProfile(user) {\n    document.getElementById(\"profileAvatar\").src = user.profileImageUrl || fallbackAvatar(user.username);\n    document.getElementById(\"profileName\").textContent = user.username || \"viewer\";\n    document.getElementById(\"profileRank\").textContent = \"rank #\" + user.rank;\n    document.getElementById(\"profileCrown\").style.display = Number(user.rank) === 1 ? \"block\" : \"none\";\n    document.getElementById(\"profileRole\").innerHTML = profileIcon(user.isModerator ? \"shield\" : \"user\") + '<span>' + (user.isModerator ? \"Moderator\" : \"Viewer\") + '</span>';\n    var items = [\n      [\"chat points\", user.chatPoints, \"points\"], [\"total chats\", user.chatCount, \"chats\"],\n      [\"gems\", user.gems, \"gems\"], [\"xp\", user.xp, \"xp\"], [\"level\", user.level, \"level\"],\n      [\"games / wins\", user.gamesPlayed, \"games\"]\n    ];\n    document.getElementById(\"profileStats\").innerHTML = items.map(function(item) {\n      return '<div class=\"profile-stat\"><span class=\"profile-stat-icon\">' + profileIcon(item[2]) + '</span><div class=\"profile-stat-copy\"><small>' + escapeHtml(item[0]) + '</small><strong>' + formatNumber(item[1]) + '</strong></div></div>';\n    }).join(\"\");\n    var achievementNames = (user.achievements || []).map(function(a){return typeof a === \"string\" ? a : (a.name || a.title || \"achievement\");});\n    var gameStats = user.gameStats && typeof user.gameStats === \"object\" ? user.gameStats : {};\n    var gameText = Object.keys(gameStats).length\n      ? Object.keys(gameStats).map(function(key){return escapeHtml(key)+\": \"+escapeHtml(gameStats[key]);}).join(\" · \")\n      : \"no separate game breakdown is stored yet\";\n    document.getElementById(\"profileAchievements\").innerHTML =\n      '<div class=\"profile-section\"><div class=\"profile-section-head\">' + profileIcon(\"trophy\") + '<span>Achievements</span><span class=\"profile-empty\">' + escapeHtml(achievementNames.length ? achievementNames.length + \" unlocked\" : \"None recorded\") + '</span></div>' +\n      '<div class=\"profile-detail-grid\"><div class=\"profile-detail\">' + profileIcon(\"games\") + '<div><span>Games / Wins</span><strong>' + formatNumber(user.gamesPlayed) + '</strong></div></div>' +\n      '<div class=\"profile-detail\">' + profileIcon(\"flame\") + '<div><span>Daily Streak</span><strong>' + formatNumber(user.streak) + '</strong></div></div>' +\n      '<div class=\"profile-detail\">' + profileIcon(\"message\") + '<div><span>Emlee Messages</span><strong>' + formatNumber(user.emleeMessages) + '</strong></div></div></div></div>';\n    document.getElementById(\"profileFooter\").innerHTML =\n      '<div class=\"profile-footer-item\">' + profileIcon(\"shield\") + '<div><small>Moderator Status</small><strong>' + (user.isModerator ? \"Moderator\" : \"Viewer\") + '</strong></div></div>' +\n      '<div class=\"profile-footer-item\">' + profileIcon(\"chart\") + '<div><small>Game Wins Breakdown</small><strong>' + gameText + '</strong></div></div>';\n    document.getElementById(\"profileModal\").classList.add(\"open\");\n  }\n  function render(data) {\n    lastData =\n      data;\n    // Render only elements that remain in the simplified dashboard.\n    document.getElementById(\n      \"watching\"\n    ).textContent =\n      formatNumber(\n        data.concurrentViewers\n      );\n    document.getElementById(\n      \"chatters\"\n    ).textContent =\n      formatNumber(\n        data.chatters\n      );\n    document.getElementById(\n      \"duration\"\n    ).textContent =\n      formatDuration(\n        data.actualStartTime\n      );\n    document.getElementById(\n      \"streamTitle\"\n    ).textContent =\n      data.title ||\n      \"no active stream\";\n    document.getElementById(\n      \"updated\"\n    ).textContent =\n      formatUpdated(\n        data.updatedAt\n      );\n    var badge =\n      document.getElementById(\n        \"liveBadge\"\n      );\n    var liveText =\n      document.getElementById(\n        \"liveText\"\n      );\n    if (data.live) {\n      badge.classList.add(\n        \"live\"\n      );\n      liveText.textContent =\n        \"live\";\n    } else {\n      badge.classList.remove(\n        \"live\"\n      );\n      liveText.textContent =\n        \"offline\";\n    }\n    renderTicker(data.recentMessages || []);\n    renderMvp(data.mvpOfTheDay);\n    renderPodium(data.users || []);\n    renderUsers(\n      data.users || []\n    );\n    var nextRanks = {};\n    (data.users || []).forEach(function(u, idx) {\n      var k = String(u.username || \"\").toLowerCase();\n      if (k) nextRanks[k] = idx + 1;\n    });\n    if (Object.keys(nextRanks).length) {\n      previousRanks = nextRanks;\n      try { localStorage.setItem(\"topchat_prev_ranks\", JSON.stringify(nextRanks)); } catch (e) {}\n    }\n  }\n  async function load() {\n    try {\n      var loadStatus = document.getElementById(\"updated\");\n      if (loadStatus && !lastData) loadStatus.textContent = \"requesting live data...\";\n      var response = await fetch(\"/api/data?ts=\" + Date.now(), {\n        method: \"GET\",\n        cache: \"no-store\",\n        headers: { \"accept\": \"application/json\" }\n      });\n      if (!response.ok) {\n        throw new Error(\"data request failed (HTTP \" + response.status + \")\");\n      }\n      var data = await response.json();\n      if (!data || data.error) {\n        throw new Error(data && data.error ? data.error : \"empty data response\");\n      }\n      if (!Array.isArray(data.users)) {\n        throw new Error(\"data response is missing the users list\");\n      }\n      if (loadStatus) loadStatus.textContent = \"data received · rendering...\";\n      render(data);\n      if (loadStatus) loadStatus.textContent = formatUpdated(data.updatedAt);\n    } catch (error) {\n      console.error(\"Top Chat dashboard load failed:\", error);\n      var list = document.getElementById(\"userList\");\n      var updated = document.getElementById(\"updated\");\n      var streamTitle = document.getElementById(\"streamTitle\");\n      if (!lastData) {\n        if (list) list.innerHTML = '<div class=\"empty\">unable to load live data — refreshing…</div>';\n        if (updated) updated.textContent = \"load error: \" + String(error && error.message || error).slice(0, 90);\n        if (streamTitle) streamTitle.textContent = \"unable to connect · retrying\";\n      }\n    }\n  }\n  // Viewer login uses a separate YouTube OAuth flow and a secure HTTP-only session cookie.\n  var viewerLoginButton = document.getElementById(\"viewerLogin\");\n  var viewerLoginLabel = document.getElementById(\"viewerLoginLabel\");\n  var currentViewerProfile = null;\n  var currentViewerAuthenticated = false;\n  async function refreshViewerSession() {\n    if (!viewerLoginButton) return;\n    try {\n      var response = await fetch(\"/api/me\", { credentials: \"same-origin\", cache: \"no-store\" });\n      var result = await response.json().catch(function(){return {};});\n      if (!response.ok || !result.authenticated) {\n        currentViewerProfile = null;\n        currentViewerAuthenticated = false;\n        viewerLoginButton.classList.remove(\"signed-in\");\n        viewerLoginButton.title = \"Sign in with YouTube\";\n        if (viewerLoginLabel) viewerLoginLabel.textContent = \"sign in\";\n        return;\n      }\n      currentViewerProfile = result.profile || null;\n      currentViewerAuthenticated = true;\n      viewerLoginButton.classList.add(\"signed-in\");\n      viewerLoginButton.title = \"Signed in as \" + (result.viewer.username || \"YouTube viewer\") + \" · click to view profile or sign out\";\n      if (viewerLoginLabel) viewerLoginLabel.textContent = result.viewer.username || \"account\";\n    } catch (error) {\n      console.warn(\"Viewer session check failed\", error);\n    }\n  }\n  if (viewerLoginButton) viewerLoginButton.addEventListener(\"click\", async function(){\n    if (!currentViewerAuthenticated) {\n      window.location.href = \"/viewer/oauth/start\";\n      return;\n    }\n    if (!currentViewerProfile) {\n      window.alert(\"your youtube account is connected. your top chat profile will appear after your first live chat.\");\n      return;\n    }\n    openProfile(currentViewerProfile);\n    var existing = document.getElementById(\"viewerLogoutAction\");\n    if (existing) existing.remove();\n    var footer = document.getElementById(\"profileFooter\");\n    if (footer) {\n      var logout = document.createElement(\"button\");\n      logout.id = \"viewerLogoutAction\";\n      logout.type = \"button\";\n      logout.className = \"viewer-login\";\n      logout.textContent = \"sign out\";\n      logout.style.marginTop = \"12px\";\n      logout.addEventListener(\"click\", async function(){\n        await fetch(\"/api/logout\", { method: \"POST\", credentials: \"same-origin\", cache: \"no-store\" });\n        currentViewerProfile = null;\n        currentViewerAuthenticated = false;\n        var modal = document.getElementById(\"profileModal\");\n        if (modal) modal.classList.remove(\"open\");\n        await refreshViewerSession();\n      });\n      footer.appendChild(logout);\n    }\n  });\n  refreshViewerSession();\n  // Start the data request before optional UI handlers are attached. A missing\n  // optional control must never prevent the public dashboard from loading.\n  load();\n  var searchInput = document.getElementById(\"viewerSearch\");\n  if (searchInput) searchInput.addEventListener(\"input\", function() {\n    searchTerm = String(searchInput.value || \"\").trim().toLowerCase();\n    if (lastData) renderUsers(lastData.users || []);\n  });\n  document.querySelectorAll(\"#boardTabs button\").forEach(function(button) {\n    button.addEventListener(\"click\", function() {\n      activeBoardMode = button.getAttribute(\"data-mode\") || \"points\";\n      document.querySelectorAll(\"#boardTabs button\").forEach(function(b){b.classList.toggle(\"active\", b === button);});\n      if (lastData) {\n        renderPodium(lastData.users || []);\n        renderUsers(lastData.users || []);\n      }\n    });\n  });\n  var profileClose = document.getElementById(\"profileClose\");\n  var profileModal = document.getElementById(\"profileModal\");\n  if (profileClose && profileModal) profileClose.addEventListener(\"click\", function(){profileModal.classList.remove(\"open\");});\n  if (profileModal) profileModal.addEventListener(\"click\", function(event){if(event.target.id === \"profileModal\") event.currentTarget.classList.remove(\"open\");});\n  var adminToggle = document.getElementById(\"adminToggle\");\n  var adminPanel = document.getElementById(\"adminPanel\");\n  if (adminToggle && adminPanel) adminToggle.addEventListener(\"click\", function(){adminPanel.classList.toggle(\"open\");});\n  async function manualModerator(action) {\n    var status = document.getElementById(\"adminStatus\");\n    status.textContent = \"sending request...\";\n    var payload = {\n      key: document.getElementById(\"adminKey\").value,\n      action: action,\n      username: document.getElementById(\"modUsername\").value,\n      channelId: document.getElementById(\"modChannelId\").value,\n      givenBy: document.getElementById(\"modGivenBy\").value || \"admin\"\n    };\n    try {\n      var response = await fetch(\"/api/moderators/manual\", {\n        method: \"POST\", headers: {\"content-type\":\"application/json\"},\n        body: JSON.stringify(payload), cache: \"no-store\"\n      });\n      var result = await response.json();\n      if (!response.ok || !result.ok) throw new Error(result.error || result.message || \"moderator change failed\");\n      status.textContent = action === \"mod\" ? \"moderator added successfully\" : \"moderator removed successfully\";\n      await load();\n    } catch(error) {\n      status.textContent = error.message || \"request failed\";\n    }\n  }\n  // Moderator controls are intentionally hidden from the public dashboard.\n  // Bind these handlers only when the optional controls exist; otherwise a\n  // null-element error would stop the entire dashboard before load() runs.\n  var manualModButton = document.getElementById(\"manualMod\");\n  var manualUnmodButton = document.getElementById(\"manualUnmod\");\n  if (manualModButton) manualModButton.addEventListener(\"click\", function(){ manualModerator(\"mod\"); });\n  if (manualUnmodButton) manualUnmodButton.addEventListener(\"click\", function(){ manualModerator(\"unmod\"); });\n  setInterval(load, REFRESH_MS);\n  window.addEventListener(\"pageshow\", function () { load(); });\n  window.addEventListener(\"focus\", function () { load(); });\n  document.addEventListener(\"visibilitychange\", function () {\n    if (!document.hidden) load();\n  });\n  setInterval(\n    function () {\n      if (lastData) {\n        document.getElementById(\n          \"duration\"\n        ).textContent =\n          formatDuration(\n            lastData.actualStartTime\n          );\n      }\n    },\n    60000\n  );\n})();";
