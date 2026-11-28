@@ -3202,12 +3202,12 @@ body::before {
 .chat-milestone { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 2px 4px; margin: 0; border-radius: 5px; line-height: 1; white-space: nowrap; }
 .chat-milestone strong { font-size: 8px; font-weight: 900; }
 .chat-milestone small { display: none !important; }
-.chat-milestone .milestone-sparkle { font-size: 10px; line-height: 1; font-weight: 900; }
+.chat-milestone .milestone-sparkle { display:inline-flex; align-items:center; justify-content:center; gap:2px; font-size:8px; line-height:1; font-weight:900; }\n.chat-milestone .milestone-chat-icon { display:block; width:8px !important; height:8px !important; flex:0 0 8px; }\n.chat-milestone strong { display:inline-block; font-size:8px !important; line-height:1; font-weight:900; }
 .trend-pill { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; font-size: 10px; line-height: 1; font-weight: 900; white-space: nowrap; }
 .trend-pill .trend-arrow { font-size: 15px; line-height: 1; font-weight: 900; }
 .trend-up { color: #34d399; }
 .trend-down { color: #fb7185; }
-@media(max-width:520px) { .username-text { max-width: none !important; font-size: 12px; } .chat-milestone { padding: 2px 4px; } .chat-milestone strong { font-size: 8px; } .chat-milestone .milestone-sparkle { font-size: 9px; } .trend-pill { font-size: 9px; } .trend-pill .trend-arrow { font-size: 14px; } }
+@media(max-width:520px) { .username-text { max-width: none !important; font-size: 12px; } .chat-milestone { padding: 2px 4px; } .chat-milestone strong { font-size: 8px; } .chat-milestone .milestone-sparkle { font-size: 8px; } .trend-pill { font-size: 9px; } .trend-pill .trend-arrow { font-size: 14px; } }
 
 /* COMPACT SINGLE-LINE CATEGORY TABS */
 .board-tabs{
