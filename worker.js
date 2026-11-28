@@ -206,7 +206,7 @@ export default {
         const result = await env.DB.prepare("INSERT INTO profile_comments (profile_channel_id, viewer_channel_id, viewer_username, comment_text, created_at) VALUES (?, ?, ?, ?, ?)").bind(profileChannelId, viewer.channel_id, viewer.username, commentText, Date.now()).run();
         return json({ ok: true, id: result.meta?.last_row_id || null });
       }
-      const deleteCommentMatch = url.pathname.match(/^\\/api\\/profile\\/comments\\/(\\d+)$/);
+      const deleteCommentMatch = url.pathname.match(/^\/api\/profile\/comments\/(\d+)$/);
       if (deleteCommentMatch && request.method === "DELETE") {
         const viewer = await getViewerSession(request, env);
         if (!viewer) return json({ error: "sign in with YouTube to delete your comment" }, 401);
