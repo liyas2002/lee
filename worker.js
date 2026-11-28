@@ -1297,6 +1297,8 @@ async function collectChat(env) {
     ).trim();
 
     if (type === "textMessageEvent" && displayMessage) {
+      // Commit earlier chat increments before moderation deducts chat points.
+      await flushPendingChatWrites();
       const moderated = await applyBadWordModeration(
         env, liveChatId, message, channelId, username, profileImageUrl, displayMessage
       );
