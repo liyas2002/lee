@@ -891,9 +891,9 @@ async function maybeCollectChat(env) {
 }
 /* =========================================================
    BAD-WORD MODERATION
-   1st: 10s timeout + 100 points
-   2nd: 5m timeout + 500 points
-   3rd+: 30m timeout + 1000 points
+   1st: 10s timeout + 50 points
+   2nd: 5m timeout + 100 points
+   3rd+: 30m timeout + 400 points
 ========================================================= */
 function normalizeModerationText(value) {
   return String(value || "")
@@ -965,7 +965,7 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   const strike = Math.max(1, Number(strikeRow?.strikes || 1));
   const tier = strike === 1 ? 1 : strike === 2 ? 2 : 3;
   const timeoutSeconds = tier === 1 ? 10 : tier === 2 ? 300 : 1800;
-  const pointsDeduction = tier === 1 ? 100 : tier === 2 ? 500 : 1000;
+  const pointsDeduction = tier === 1 ? 50 : tier === 2 ? 100 : 400;
   const now = new Date().toISOString();
 
   // Dashboard chat points are floor(chat_count / 3), so deduct 3 chats per point.
@@ -978,9 +978,9 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   // Announce immediately after detection, regardless of whether YouTube timeout succeeds.
   // Keep the user's approved wording and show the requested action.
   const announcementLines = {
-    1: `1st warning\n@${username} aa vaakku ivide venda ketto 😔 | 10s timeout • 100 points gone`,
-    2: `2nd warning\n@${username} veendum athe paripadiyo? 😻 | 5m timeout • 500 points gone`,
-    3: `3rd warning\n@${username} innathe quota kazhinju 😊👋🏽 | 30m timeout • 1000 points gone`
+    1: `1st warning\n@${username} aa vaakku ivide venda ketto 😔 | 10s timeout • 50 points gone`,
+    2: `2nd warning\n@${username} veendum athe paripadiyo? 😻 | 5m timeout • 100 points gone`,
+    3: `3rd warning\n@${username} innathe quota kazhinju 😊👋🏽 | 30m timeout • 400 points gone`
   };
   const messageText = announcementLines[tier] || announcementLines[3];
   // Send the warning to the Apps Script Web App. Log configuration and
