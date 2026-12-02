@@ -985,54 +985,8 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   await env.DB.prepare(`UPDATE chat_users SET chat_count = MAX(0, chat_count - ?), username = ?, profile_image_url = ? WHERE channel_id = ?`)
     .bind(pointsDeduction * 3, username, profileImageUrl || "", channelId).run();
 
-  // Announce immediately after detection, regardless of whether YouTube timeout succeeds.
-  // Keep the user's approved wording and show the requested action.
-  const announcementLines = {
-    1: `1st (${username}) eyy ithokke ivde ini venda ketta😌-50 points (10s timeout)`,
-    2: `2nd (${username}) scn akkalle macha 😂 -100 points (5m timeout)`,
-    3: `3rd (${username}) snehathode😌💐 -400 points (30m timeout)`
-  };
-  const messageText = announcementLines[tier] || announcementLines[3];
-  // Send the warning to the Apps Script Web App. Log configuration and
-  // response failures explicitly so a timeout cannot silently hide a missing
-  // announcement configuration.
-  if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) {
-    console.error("Bad-word announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN is missing", {
-      hasUrl: !!env.EMLEE_API_URL,
-      hasToken: !!env.EMLEE_API_TOKEN
-    });
-  } else {
-    try {
-      const announceResponse = await fetch(String(env.EMLEE_API_URL).trim(), {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "cache-control": "no-store"
-        },
-        body: JSON.stringify({
-          token: env.EMLEE_API_TOKEN,
-          action: "bad_word_announce",
-          liveChatId: liveChatId,
-          message: messageText.slice(0, 200)
-        })
-      });
-      const announceBody = await announceResponse.text();
-      let announceResult = {};
-      try { announceResult = JSON.parse(announceBody || "{}"); } catch (_) {}
-      if (!announceResponse.ok || announceResult.ok !== true) {
-        console.error("Bad-word announcement was not confirmed", {
-          status: announceResponse.status,
-          response: announceBody.slice(0, 500),
-          urlConfigured: true,
-          tokenConfigured: true
-        });
-      } else {
-        console.log("Bad-word announcement confirmed", { username, tier });
-      }
-    } catch (error) {
-      console.error("Bad-word announcement failed", error);
-    }
-  }
+  // Emlieey independently detects the same message and posts the warning.
+  // Top Chat owns only its own points deduction, strikes and YouTube timeout.
   let timeoutApplied = false;
   try {
     const accessToken = await getYouTubeAccessToken(env);
