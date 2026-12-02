@@ -778,7 +778,7 @@ async function handleYouTubeOAuthCallback(
     }
   );
 }
-async function getYouTubeAccessToken(env) {
+async function getYouTubeAccessToken(env, forceRefresh = false) {
   const row =
     await env.DB
       .prepare(`
@@ -794,6 +794,7 @@ async function getYouTubeAccessToken(env) {
     return null;
   }
   if (
+    !forceRefresh &&
     row.access_token &&
     row.expires_at &&
     Date.now() <
@@ -989,25 +990,40 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   // Top Chat owns only its own points deduction, strikes and YouTube timeout.
   let timeoutApplied = false;
   try {
-    const accessToken = await getYouTubeAccessToken(env);
-    if (!accessToken) throw new Error("YouTube OAuth is not connected");
-    const banResponse = await fetch("https://www.googleapis.com/youtube/v3/liveChat/bans?part=snippet", {
+    let accessToken = await getYouTubeAccessToken(env);
+    if (!accessToken) throw new Error("YouTube OAuth is not connected; reconnect the channel owner account at /oauth/start");
+    const banUrl = "https://www.googleapis.com/youtube/v3/liveChat/bans?part=snippet";
+    const banBody = JSON.stringify({ snippet: {
+      liveChatId,
+      type: "temporary",
+      banDurationSeconds: timeoutSeconds,
+      bannedUserDetails: { channelId }
+    } });
+    const sendBan = token => fetch(banUrl, {
       method: "POST",
-      headers: { "authorization": `Bearer ${accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ snippet: {
-        liveChatId,
-        type: "temporary",
-        banDurationSeconds: timeoutSeconds,
-        bannedUserDetails: { channelId }
-      } })
+      headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" },
+      body: banBody
     });
+
+    let banResponse = await sendBan(accessToken);
+    // A token can be revoked while its cached expiry is still in the future.
+    // Force one refresh on 401, then retry the timeout exactly once.
+    if (banResponse.status === 401) {
+      await banResponse.text();
+      accessToken = await getYouTubeAccessToken(env, true);
+      if (!accessToken) throw new Error("YouTube OAuth refresh returned no access token");
+      banResponse = await sendBan(accessToken);
+    }
     if (!banResponse.ok) {
       const detail = await banResponse.text();
       throw new Error(`YouTube timeout failed (${banResponse.status}): ${detail}`);
     }
     timeoutApplied = true;
   } catch (error) {
-    console.error("Bad-word timeout could not be applied", username, error);
+    console.error("Bad-word timeout could not be applied", {
+      username, channelId, liveChatId, timeoutSeconds,
+      error: String(error?.message || error)
+    });
   }
 
   console.log("Bad-word moderation applied", { username, strike, pointsDeduction, timeoutSeconds, timeoutApplied });
