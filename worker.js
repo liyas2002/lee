@@ -989,9 +989,9 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   // Announce immediately after detection, regardless of whether YouTube timeout succeeds.
   // Keep the user's approved wording and show the requested action.
   const announcementLines = {
-    1: `1st warning\n@${username} aa vaakku ivide venda ketto 😔 | 10s timeout • 50 points gone`,
-    2: `2nd warning\n@${username} veendum athe paripadiyo? 😻 | 5m timeout • 100 points gone`,
-    3: `3rd warning\n@${username} innathe quota kazhinju 😊👋🏽 | 30m timeout • 400 points gone`
+    1: `1st (${username}) eyy ithokke ivde ini venda ketta😌-50 points (10s timeout)`,
+    2: `2nd (${username}) scn akkalle macha 😂 -100 points (5m timeout)`,
+    3: `3rd (${username}) snehathode😌💐 -400 points (30m timeout)`
   };
   const messageText = announcementLines[tier] || announcementLines[3];
   // Send the warning to the Apps Script Web App. Log configuration and
