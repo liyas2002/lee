@@ -945,6 +945,39 @@ function isBadWordAbuseMessage(value) {
 async function applyBadWordModeration(env, liveChatId, message, channelId, username, profileImageUrl, text) {
   const messageId = String(message.id || "");
   if (!messageId || !isBadWordAbuseMessage(text)) return false;
+
+  // Exact test keyword: verify the live announcement path without a strike,
+  // points deduction, or YouTube timeout.
+  if (normalizeModerationText(text) === "badword") {
+    const testMessage = "TEST WARNING (" + username + ") · moderation announcement check · no points deducted · no timeout";
+    if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) {
+      console.error("Bad-word test announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN is missing");
+    } else {
+      try {
+        const response = await fetch(String(env.EMLEE_API_URL).trim(), {
+          method: "POST",
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+          body: JSON.stringify({
+            token: env.EMLEE_API_TOKEN,
+            action: "bad_word_announce",
+            liveChatId: liveChatId,
+            message: testMessage.slice(0, 200)
+          })
+        });
+        const responseText = await response.text();
+        let result = {};
+        try { result = JSON.parse(responseText || "{}"); } catch (_) {}
+        if (!response.ok || result.ok !== true) {
+          console.error("Bad-word test announcement was not confirmed", { status: response.status, response: responseText.slice(0, 500) });
+        } else {
+          console.log("Bad-word test announcement confirmed", { username: username });
+        }
+      } catch (error) {
+        console.error("Bad-word test announcement failed", error);
+      }
+    }
+    return true;
+  }
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bad_word_strikes (
     channel_id TEXT PRIMARY KEY, username TEXT, strikes INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT
@@ -957,15 +990,13 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   if (!Number(event?.meta?.changes || 0)) return true;
 
   const strikeNow = new Date().toISOString();
-  // Once a viewer has reached the 30-minute timeout tier, keep that strike
-  // until the full 30-minute timeout window has elapsed. Their next violation
-  // after that window starts a fresh sequence at warning 1.
+  // Any new violation after 30 minutes of inactivity starts a fresh sequence
+  // at warning 1, regardless of the previous strike tier.
   await env.DB.prepare(`INSERT INTO bad_word_strikes (channel_id, username, strikes, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT(channel_id) DO UPDATE SET username = excluded.username,
       strikes = CASE
-        WHEN bad_word_strikes.strikes >= 3
-          AND bad_word_strikes.updated_at IS NOT NULL
+        WHEN bad_word_strikes.updated_at IS NOT NULL
           AND (julianday(excluded.updated_at) - julianday(bad_word_strikes.updated_at)) * 86400 >= 1800
         THEN 1
         ELSE bad_word_strikes.strikes + 1
