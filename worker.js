@@ -946,38 +946,6 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   const messageId = String(message.id || "");
   if (!messageId || !isBadWordAbuseMessage(text)) return false;
 
-  // Exact test keyword: verify the live announcement path without a strike,
-  // points deduction, or YouTube timeout.
-  if (normalizeModerationText(text) === "badword") {
-    const testMessage = "TEST WARNING (" + username + ") · moderation announcement check · no points deducted · no timeout";
-    if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) {
-      console.error("Bad-word test announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN is missing");
-    } else {
-      try {
-        const response = await fetch(String(env.EMLEE_API_URL).trim(), {
-          method: "POST",
-          headers: { "content-type": "application/json", "cache-control": "no-store" },
-          body: JSON.stringify({
-            token: env.EMLEE_API_TOKEN,
-            action: "bad_word_announce",
-            liveChatId: liveChatId,
-            message: testMessage.slice(0, 200)
-          })
-        });
-        const responseText = await response.text();
-        let result = {};
-        try { result = JSON.parse(responseText || "{}"); } catch (_) {}
-        if (!response.ok || result.ok !== true) {
-          console.error("Bad-word test announcement was not confirmed", { status: response.status, response: responseText.slice(0, 500) });
-        } else {
-          console.log("Bad-word test announcement confirmed", { username: username });
-        }
-      } catch (error) {
-        console.error("Bad-word test announcement failed", error);
-      }
-    }
-    return true;
-  }
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bad_word_strikes (
     channel_id TEXT PRIMARY KEY, username TEXT, strikes INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT
