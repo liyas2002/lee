@@ -907,30 +907,41 @@ function normalizeModerationText(value) {
 function isBadWordAbuseMessage(value) {
   const normalized = normalizeModerationText(value);
   if (!normalized) return false;
-  // Test trigger: treat the standalone word "badword" as a moderation violation anywhere in the message.
-  if (normalized.split(" ").includes("badword")) return true;
   const words = normalized.split(" ").filter(Boolean);
   const candidates = [...words];
-  // Also catch evasions such as "m y r" or "k u n n a".
+  // Catch spaced-out evasions such as "m y r" and "f u c k".
   for (let i = 0; i < words.length; i++) {
     for (let size = 2; size <= 8 && i + size <= words.length; size++) {
       candidates.push(words.slice(i, i + size).join(""));
     }
   }
+  // Explicit abuse words requested for moderation.
+  const directAbuseWords = new Set([
+    "badword", "panni", "thayoli", "fuck", "fucking", "fucked",
+    "andi", "myrle", "oombi", "oombiya", "oombiy", "mula"
+  ]);
+  if (candidates.some(word => directAbuseWords.has(word))) return true;
+
   const hasMyerFamily = candidates.some(word => /^m[ae]?y+r+h?[aeiou]*$/.test(word));
+  const hasMyrleVariant = candidates.some(word => /^m[ae]?y+r+h?l+e*$/.test(word));
+  const hasOombiVariant = candidates.some(word => /^o+m+b+i+[a-z]*$/.test(word));
   const hasKunnaFamily = candidates.some(word => /^k+u+n+n+[aeiouh]*$/.test(word));
   const hasPoorFamily = candidates.some(word => /^p+o+r{1,3}(?:a|an|en|ee)$/.test(word));
   const hasPoori = candidates.includes("poori");
-  const familyOrSexualContext = /\b(umma|ummane|ummaye|ummene|thandha|thanda|ninne|ninte|kunich|kond|kadi|kadifull|panni|indakki|indaki|vidd|mattipikan|dpil)\b/.test(normalized);
-  const familyTargetedAbuse = /\b(umma|ummane|ummaye|ummene)\b.*\b(vidd|mattipikan|kond|kunich)\b/.test(normalized) ||
+  const familyOrSexualContext = /\b(umma|ummane|ummaye|ummene|ammaye|ammayude|thandha|thanda|ninne|ninte|kunich|kond|kadi|kadifull|panni|indakki|indaki|vidd|mattipikan|dpil)\b/.test(normalized);
+  const familyTargetedAbuse = /\b(umma|ummane|ummaye|ummene|ammaye|ammayude)\b.*\b(vidd|mattipikan|kond|kunich|panni)\b/.test(normalized) ||
     /\bninne\b.*\b(thandha|thanda|panni)\b.*\bindak\w*\b/.test(normalized) ||
     /\bninne\b.*\bindak\w*\b.*\b(thandha|thanda)\b/.test(normalized);
+  const sexualInvitation = /\b(ente)\b.*\b(koode)\b.*\b(kidakkum|kidannu)\b/.test(normalized);
   const foodContext = /\b(food|eat|eating|breakfast|lunch|dinner|masala|curry|hotel|restaurant|recipe|parotta|chicken|masala dosa|venam|kazhich|kazhikan|thinnu)\b/.test(normalized);
   // "poor" alone and food-related "poori" are deliberately not treated as abuse.
-  return hasMyerFamily || hasKunnaFamily || hasPoorFamily && !foodContext ||
+  return hasMyerFamily || hasMyrleVariant || hasOombiVariant ||
+    hasKunnaFamily || hasPoorFamily && !foodContext ||
     hasPoori && familyOrSexualContext ||
-    candidates.includes("poor") && familyOrSexualContext || familyTargetedAbuse;
+    candidates.includes("poor") && familyOrSexualContext ||
+    familyTargetedAbuse || sexualInvitation;
 }
+
 async function applyBadWordModeration(env, liveChatId, message, channelId, username, profileImageUrl, text) {
   const messageId = String(message.id || "");
   if (!messageId || !isBadWordAbuseMessage(text)) return false;
