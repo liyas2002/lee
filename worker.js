@@ -3503,72 +3503,83 @@ body::before {
 }
 
 
-/* emLee character hero */
-.emlee-hero {
+
+/* emLee integrated header artwork + matching night-racing palette */
+body {
+  background-color: #0b0d0b;
+  background-image:
+    radial-gradient(ellipse at 12% 0%, rgba(104,72,42,.20), transparent 34%),
+    radial-gradient(ellipse at 92% 12%, rgba(105,45,36,.16), transparent 32%),
+    radial-gradient(ellipse at 50% 100%, rgba(92,78,48,.08), transparent 38%);
+}
+body::before {
+  background:
+    radial-gradient(circle at 20% 10%, rgba(128,88,50,.12), transparent 30%),
+    radial-gradient(circle at 85% 20%, rgba(120,48,42,.10), transparent 28%),
+    radial-gradient(circle at 50% 100%, rgba(148,112,65,.06), transparent 35%);
+}
+.header {
   position: relative;
   isolation: isolate;
-  min-height: 230px;
-  margin: 0 0 22px;
   overflow: hidden;
-  border: 1px solid rgba(151, 137, 255, .22);
-  border-radius: 22px;
-  background-color: #090d1b;
-  background-image:
-    linear-gradient(90deg, rgba(5, 8, 20, .96) 0%, rgba(5, 8, 20, .76) 34%, rgba(5, 8, 20, .08) 72%),
-    url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png");
-  background-size: cover;
-  background-position: center 42%;
-  box-shadow: 0 18px 55px rgba(0,0,0,.28);
-  display: flex;
+  min-height: 176px;
+  padding: 16px 0 20px;
   align-items: center;
-  padding: 28px clamp(18px, 4vw, 42px);
+  margin-bottom: 15px;
 }
-.emlee-hero::after {
+.header::before {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(0deg, rgba(5,8,20,.22), transparent 55%);
+  z-index: -2;
+  top: -16px;
+  right: -2%;
+  width: 68%;
+  height: calc(100% + 32px);
+  background: url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png") center 39% / cover no-repeat;
+  opacity: .78;
+  filter: blur(1.8px) saturate(.86);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.3) 18%, #000 48%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.3) 18%, #000 48%);
   pointer-events: none;
 }
-.emlee-hero-copy { max-width: 48%; }
-.emlee-hero-kicker {
-  color: #a8a0ff;
+.header::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8,10,9,.98) 0%, rgba(8,10,9,.83) 39%, rgba(8,10,9,.18) 78%, rgba(8,10,9,.36) 100%);
+  pointer-events: none;
+}
+.header .brand, .header .header-actions { position: relative; z-index: 1; }
+.emlee-signature {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  bottom: 8px;
+  color: #e1b77e;
   font-size: 10px;
   font-weight: 800;
-  letter-spacing: 3px;
-  text-transform: uppercase;
-  margin-bottom: 9px;
+  letter-spacing: 2.8px;
+  text-shadow: 0 2px 12px rgba(0,0,0,.85);
+  pointer-events: none;
 }
-.emlee-hero-name {
-  color: #fff;
-  font-size: clamp(30px, 5vw, 52px);
-  line-height: 1;
-  font-weight: 850;
-  letter-spacing: -1.8px;
-  text-shadow: 0 3px 22px rgba(0,0,0,.45);
+.eyebrow { color: #c6a477; }
+.created-by { color: #d4a36e; }
+.title {
+  background: linear-gradient(100deg,#fff3df 18%,#e0b887 65%,#b86b52);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
-.emlee-hero-note {
-  color: rgba(238,240,255,.82);
-  font-size: 13px;
-  margin-top: 11px;
-  letter-spacing: .2px;
+.live-badge { border-color: rgba(206,151,99,.30); background: rgba(103,57,42,.20); }
+.mini-live-strip, .podium-section, .mvp-card, .search-wrap, .leaderboard-section,
+.tab-button, .stat, .podium-card, .viewer-login {
+  border-color: rgba(185,145,100,.18);
 }
-@media (max-width: 600px) {
-  .emlee-hero {
-    min-height: 190px;
-    margin-bottom: 18px;
-    border-radius: 18px;
-    padding: 20px;
-    background-position: 59% center;
-    background-image:
-      linear-gradient(90deg, rgba(5,8,20,.91) 0%, rgba(5,8,20,.62) 38%, rgba(5,8,20,.04) 100%),
-      url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png");
-  }
-  .emlee-hero-copy { max-width: 53%; }
-  .emlee-hero-kicker { font-size: 8px; letter-spacing: 2px; }
-  .emlee-hero-name { font-size: 34px; }
-  .emlee-hero-note { font-size: 10px; line-height: 1.4; }
+@media(max-width:520px) {
+  .header { min-height: 142px; padding: 10px 0 16px; gap: 8px; }
+  .header::before { width: 77%; right: -5%; background-position: 57% 40%; opacity: .82; }
+  .header::after { background: linear-gradient(90deg,rgba(8,10,9,.98) 0%,rgba(8,10,9,.84) 42%,rgba(8,10,9,.18) 100%); }
+  .emlee-signature { right: 5px; bottom: 5px; font-size: 8px; letter-spacing: 2px; }
 }
 
 </style>
@@ -3602,14 +3613,9 @@ offline
 </span>
 </div>
 </div>
+<div class="emlee-signature" aria-label="emLee">emLee</div>
 </header>
-<section class="emlee-hero" aria-label="emLee character banner">
-  <div class="emlee-hero-copy">
-    <div class="emlee-hero-kicker">your live chat companion</div>
-    <div class="emlee-hero-name">emLee</div>
-    <div class="emlee-hero-note">a little spark behind the stream ✦</div>
-  </div>
-</section>
+
 <section class="mini-live-strip" id="miniLiveStrip" aria-label="stream summary">
 <span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><b id="watching">—</b> watching</span>
   <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><b id="chatters">—</b> chatters</span>
