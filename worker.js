@@ -3532,22 +3532,25 @@ body::before {
   position: absolute;
   z-index: -2;
   top: -16px;
-  right: -2%;
-  width: 68%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
   height: calc(100% + 32px);
-  background: url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png") center 39% / cover no-repeat;
-  opacity: .78;
-  filter: blur(1.8px) saturate(.86);
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.3) 18%, #000 48%);
-  mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.3) 18%, #000 48%);
+  background: url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png") center 24% / cover no-repeat;
+  opacity: .92;
+  filter: saturate(.94) contrast(1.04);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0,0,0,.72) 58%, rgba(0,0,0,.22) 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0,0,0,.72) 58%, rgba(0,0,0,.22) 82%, transparent 100%);
   pointer-events: none;
 }
 .header::after {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(8,10,9,.98) 0%, rgba(8,10,9,.83) 39%, rgba(8,10,9,.18) 78%, rgba(8,10,9,.36) 100%);
+  inset: -16px -50vw -16px;
+  background:
+    linear-gradient(90deg, rgba(8,10,9,.94) 0%, rgba(8,10,9,.78) 27%, rgba(8,10,9,.18) 60%, rgba(8,10,9,.12) 100%),
+    linear-gradient(to bottom, rgba(8,10,9,.02) 0%, rgba(8,10,9,.08) 42%, rgba(8,10,9,.58) 78%, #0b0d0b 100%);
   pointer-events: none;
 }
 .header .brand, .header .header-actions { position: relative; z-index: 1; }
@@ -3577,8 +3580,8 @@ body::before {
 }
 @media(max-width:520px) {
   .header { min-height: 142px; padding: 10px 0 16px; gap: 8px; }
-  .header::before { width: 77%; right: -5%; background-position: 57% 40%; opacity: .82; }
-  .header::after { background: linear-gradient(90deg,rgba(8,10,9,.98) 0%,rgba(8,10,9,.84) 42%,rgba(8,10,9,.18) 100%); }
+  .header::before { width: 100vw; left: 50%; right: auto; background-position: 57% 22%; opacity: .94; }
+  .header::after { inset: -10px -50vw -10px; background: linear-gradient(90deg,rgba(8,10,9,.96) 0%,rgba(8,10,9,.78) 34%,rgba(8,10,9,.12) 100%),linear-gradient(to bottom,rgba(8,10,9,.02) 0%,rgba(8,10,9,.10) 42%,rgba(8,10,9,.65) 80%,#0b0d0b 100%); }
   .emlee-signature { right: 5px; bottom: 5px; font-size: 8px; letter-spacing: 2px; }
 }
 
