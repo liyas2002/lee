@@ -238,6 +238,17 @@ export default {
         if (isBlockedUser(username)) {
           return json({ ok: false, error: "blocked users cannot be moderators" }, 400);
         }
+        await ensureModOverrideIdentityColumn(env);
+        const giver = givenBy && givenBy.toLowerCase() !== "admin"
+          ? await env.DB.prepare(`
+              SELECT channel_id
+              FROM chat_users
+              WHERE LOWER(LTRIM(TRIM(username), '@')) = LOWER(LTRIM(?, '@'))
+                 OR channel_id = ?
+              LIMIT 1
+            `).bind(givenBy, givenBy).first()
+          : null;
+        const givenByChannelId = giver?.channel_id || null;
         const state = await env.DB.prepare(
           "SELECT live_chat_id FROM stream_state WHERE id = 1"
         ).first();
@@ -246,9 +257,9 @@ export default {
         }
         await env.DB.prepare(`
           INSERT OR REPLACE INTO mod_overrides
-            (channel_id, username, mode, given_by, updated_at)
-          VALUES (?, ?, ?, ?, datetime('now'))
-        `).bind(channelId, username, action === "mod" ? "force_add" : "force_remove", givenBy).run();
+            (channel_id, username, mode, given_by, given_by_channel_id, updated_at)
+          VALUES (?, ?, ?, ?, ?, datetime('now'))
+        `).bind(channelId, username, action === "mod" ? "force_add" : "force_remove", givenBy, givenByChannelId).run();
 
         await syncModerators(env, state.live_chat_id);
         const actual = await env.DB.prepare(`
@@ -1521,6 +1532,35 @@ async function announceRankMovementsToEmlee(env, movements) {
 }
 
 /* =========================================================
+   MODERATOR GIVER IDENTITY
+   Store the giver's immutable YouTube channel ID, not their
+   changeable display name/handle.
+========================================================= */
+let modOverrideIdentityReady = false;
+async function ensureModOverrideIdentityColumn(env) {
+  if (modOverrideIdentityReady) return;
+  const columns = await env.DB.prepare("PRAGMA table_info(mod_overrides)").all();
+  const hasColumn = (columns.results || []).some(column => column.name === "given_by_channel_id");
+  if (!hasColumn) {
+    await env.DB.prepare("ALTER TABLE mod_overrides ADD COLUMN given_by_channel_id TEXT").run();
+  }
+  // Backfill older rows by matching the saved giver name to chat_users.
+  await env.DB.prepare(`
+    UPDATE mod_overrides
+    SET given_by_channel_id = (
+      SELECT cu.channel_id
+      FROM chat_users cu
+      WHERE LOWER(LTRIM(TRIM(cu.username), '@')) = LOWER(LTRIM(TRIM(mod_overrides.given_by), '@'))
+      LIMIT 1
+    )
+    WHERE given_by_channel_id IS NULL
+      AND given_by IS NOT NULL
+      AND TRIM(given_by) <> ''
+  `).run();
+  modOverrideIdentityReady = true;
+}
+
+/* =========================================================
    GET RANKED USERS
 ========================================================= */
 async function getRankedUsers(env) {
@@ -1977,6 +2017,7 @@ async function announceEmleeModeratorChange(env, action, username) {
    DASHBOARD DATA (Website Visit Quota Optimized)
 ========================================================= */
 async function getDashboard(env) {
+  await ensureModOverrideIdentityColumn(env);
   const videoId = getVideoId(env);
   
   // വെബ്സൈറ്റ് വിസിറ്റ് ചെയ്യുമ്പോൾ ഓരോതവണയും യൂട്യൂബ് API കോൾ അടിക്കുന്നത് ഒഴിവാക്കാൻ 
@@ -2024,6 +2065,7 @@ async function getDashboard(env) {
           channel_id,
           username,
           given_by,
+          given_by_channel_id,
           mode
         FROM mod_overrides
       `)
@@ -2047,12 +2089,21 @@ async function getDashboard(env) {
       .map(user => user.channel_id)
   );
   const gaveToMap = new Map();
+  const gaveToNameFallback = new Map();
   for (const override of overrides) {
-    if (String(override.mode || "").toLowerCase() !== "force_add" || !override.given_by) continue;
-    const giverKey = String(override.given_by).trim().replace(/^@+/, "").toLowerCase();
-    if (!giverKey) continue;
-    if (!gaveToMap.has(giverKey)) gaveToMap.set(giverKey, []);
-    gaveToMap.get(giverKey).push(String(override.username || "").replace(/^@+/, ""));
+    if (String(override.mode || "").toLowerCase() !== "force_add") continue;
+    const targetName = String(override.username || "").replace(/^@+/, "");
+    if (override.given_by_channel_id) {
+      const giverId = String(override.given_by_channel_id);
+      if (!gaveToMap.has(giverId)) gaveToMap.set(giverId, []);
+      gaveToMap.get(giverId).push(targetName);
+    } else if (override.given_by) {
+      const giverName = String(override.given_by).trim().replace(/^@+/, "").toLowerCase();
+      if (giverName) {
+        if (!gaveToNameFallback.has(giverName)) gaveToNameFallback.set(giverName, []);
+        gaveToNameFallback.get(giverName).push(targetName);
+      }
+    }
   }
   let rankMovementRows = [];
   try {
@@ -2129,7 +2180,9 @@ async function getDashboard(env) {
               ? override.given_by
               : null,
           moderatorGaveTo:
-            gaveToMap.get(String(user.username || "").trim().replace(/^@+/, "").toLowerCase()) || []
+            gaveToMap.get(String(user.channel_id || "")) ||
+            gaveToNameFallback.get(String(user.username || "").trim().replace(/^@+/, "").toLowerCase()) ||
+            []
         };
       }
     );
