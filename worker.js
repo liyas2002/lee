@@ -1057,7 +1057,7 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
       });
     }
   } else {
-    console.error("Bad-word warning announcement skipped: EMLЕE_API_URL or EMLEE_API_TOKEN missing");
+    console.error("Bad-word warning announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN missing");
   }
 
   console.log("Bad-word moderation applied", {
