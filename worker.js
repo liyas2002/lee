@@ -143,7 +143,13 @@ export default {
           env, liveChatId, { id: messageId }, channelId, username,
           String(body.profileImageUrl || ""), text
         );
-        return json({ ok: true, moderated: !!moderated });
+        return json({
+          ok: true,
+          moderated: !!moderated,
+          strike: Number(moderated?.strike || 0),
+          tier: Number(moderated?.tier || 0),
+          timeoutApplied: !!moderated?.timeoutApplied
+        });
       }
       /* =====================================================
          VIEWER SEARCH / PROFILE
@@ -956,7 +962,21 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   )`).run();
   const event = await env.DB.prepare(`INSERT OR IGNORE INTO bad_word_moderation_events (message_id, channel_id, created_at) VALUES (?, ?, ?)`)
     .bind(messageId, channelId, new Date().toISOString()).run();
-  if (!Number(event?.meta?.changes || 0)) return true;
+  if (!Number(event?.meta?.changes || 0)) {
+    // The Worker collector may have processed this message before Apps Script
+    // forwards it. Return the existing tier so Emlieey can still announce once,
+    // without deducting points or applying a second timeout.
+    const existingStrike = await env.DB.prepare(
+      "SELECT strikes FROM bad_word_strikes WHERE channel_id = ?"
+    ).bind(channelId).first();
+    const strike = Math.max(1, Number(existingStrike?.strikes || 1));
+    return {
+      duplicate: true,
+      strike,
+      tier: strike === 1 ? 1 : strike === 2 ? 2 : 3,
+      timeoutApplied: false
+    };
+  }
 
   const strikeNow = new Date().toISOString();
   // Any new violation after 30 minutes of inactivity starts a fresh sequence
@@ -1026,44 +1046,10 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
     });
   }
 
-  // Emlieey posts the public warning through its own Apps Script
-  // YouTube connection. Top Chat remains responsible for points and timeout.
-  const warningMessage = tier === 1
-    ? `${username} eyy ithokke ivde ini venda ketta😌 (-50 points | 10s timeout)`
-    : tier === 2
-      ? `${username} scn akkalle macha 😂 (-100 points | 5m timeout)`
-      : `${username} snehathode😌💐 (-400 points | 30m timeout)`;
-  let announcementSent = false;
-  if (env.EMLEE_API_URL && env.EMLEE_API_TOKEN) {
-    try {
-      const announceResponse = await fetch(env.EMLEE_API_URL, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          token: env.EMLEE_API_TOKEN,
-          action: "bad_word_announce",
-          liveChatId,
-          message: warningMessage
-        })
-      });
-      const announceResult = await announceResponse.json().catch(() => ({}));
-      announcementSent = !!(announceResponse.ok && announceResult.ok);
-      if (!announcementSent) {
-        console.error("Bad-word warning announcement was not confirmed", announceResponse.status, announceResult);
-      }
-    } catch (error) {
-      console.error("Bad-word warning announcement failed", {
-        username, error: String(error?.message || error)
-      });
-    }
-  } else {
-    console.error("Bad-word warning announcement skipped: EMLEE_API_URL or EMLEE_API_TOKEN missing");
-  }
-
   console.log("Bad-word moderation applied", {
-    username, strike, pointsDeduction, timeoutSeconds, timeoutApplied, announcementSent
+    username, strike, pointsDeduction, timeoutSeconds, timeoutApplied
   });
-  return true;
+  return { strike, tier, timeoutApplied };
 }
 
 async function collectChat(env) {
