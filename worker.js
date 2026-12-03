@@ -3502,6 +3502,75 @@ body::before {
   .profile-comments{max-height:92px}
 }
 
+
+/* emLee character hero */
+.emlee-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 230px;
+  margin: 0 0 22px;
+  overflow: hidden;
+  border: 1px solid rgba(151, 137, 255, .22);
+  border-radius: 22px;
+  background-color: #090d1b;
+  background-image:
+    linear-gradient(90deg, rgba(5, 8, 20, .96) 0%, rgba(5, 8, 20, .76) 34%, rgba(5, 8, 20, .08) 72%),
+    url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png");
+  background-size: cover;
+  background-position: center 42%;
+  box-shadow: 0 18px 55px rgba(0,0,0,.28);
+  display: flex;
+  align-items: center;
+  padding: 28px clamp(18px, 4vw, 42px);
+}
+.emlee-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, rgba(5,8,20,.22), transparent 55%);
+  pointer-events: none;
+}
+.emlee-hero-copy { max-width: 48%; }
+.emlee-hero-kicker {
+  color: #a8a0ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  margin-bottom: 9px;
+}
+.emlee-hero-name {
+  color: #fff;
+  font-size: clamp(30px, 5vw, 52px);
+  line-height: 1;
+  font-weight: 850;
+  letter-spacing: -1.8px;
+  text-shadow: 0 3px 22px rgba(0,0,0,.45);
+}
+.emlee-hero-note {
+  color: rgba(238,240,255,.82);
+  font-size: 13px;
+  margin-top: 11px;
+  letter-spacing: .2px;
+}
+@media (max-width: 600px) {
+  .emlee-hero {
+    min-height: 190px;
+    margin-bottom: 18px;
+    border-radius: 18px;
+    padding: 20px;
+    background-position: 59% center;
+    background-image:
+      linear-gradient(90deg, rgba(5,8,20,.91) 0%, rgba(5,8,20,.62) 38%, rgba(5,8,20,.04) 100%),
+      url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png");
+  }
+  .emlee-hero-copy { max-width: 53%; }
+  .emlee-hero-kicker { font-size: 8px; letter-spacing: 2px; }
+  .emlee-hero-name { font-size: 34px; }
+  .emlee-hero-note { font-size: 10px; line-height: 1.4; }
+}
+
 </style>
 </head>
 <body>
@@ -3534,6 +3603,13 @@ offline
 </div>
 </div>
 </header>
+<section class="emlee-hero" aria-label="emLee character banner">
+  <div class="emlee-hero-copy">
+    <div class="emlee-hero-kicker">your live chat companion</div>
+    <div class="emlee-hero-name">emLee</div>
+    <div class="emlee-hero-note">a little spark behind the stream ✦</div>
+  </div>
+</section>
 <section class="mini-live-strip" id="miniLiveStrip" aria-label="stream summary">
 <span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><b id="watching">—</b> watching</span>
   <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><b id="chatters">—</b> chatters</span>
