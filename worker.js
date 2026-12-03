@@ -1026,7 +1026,43 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
     });
   }
 
-  console.log("Bad-word moderation applied", { username, strike, pointsDeduction, timeoutSeconds, timeoutApplied });
+  // Emlieey posts the public warning through its own Apps Script
+  // YouTube connection. Top Chat remains responsible for points and timeout.
+  const warningMessage = tier === 1
+    ? `${username} eyy ithokke ivde ini venda ketta😌 (-50 points | 10s timeout)`
+    : tier === 2
+      ? `${username} scn akkalle macha 😂 (-100 points | 5m timeout)`
+      : `${username} snehathode😌💐 (-400 points | 30m timeout)`;
+  let announcementSent = false;
+  if (env.EMLEE_API_URL && env.EMLEE_API_TOKEN) {
+    try {
+      const announceResponse = await fetch(env.EMLEE_API_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: env.EMLEE_API_TOKEN,
+          action: "bad_word_announce",
+          liveChatId,
+          message: warningMessage
+        })
+      });
+      const announceResult = await announceResponse.json().catch(() => ({}));
+      announcementSent = !!(announceResponse.ok && announceResult.ok);
+      if (!announcementSent) {
+        console.error("Bad-word warning announcement was not confirmed", announceResponse.status, announceResult);
+      }
+    } catch (error) {
+      console.error("Bad-word warning announcement failed", {
+        username, error: String(error?.message || error)
+      });
+    }
+  } else {
+    console.error("Bad-word warning announcement skipped: EMLЕE_API_URL or EMLEE_API_TOKEN missing");
+  }
+
+  console.log("Bad-word moderation applied", {
+    username, strike, pointsDeduction, timeoutSeconds, timeoutApplied, announcementSent
+  });
   return true;
 }
 
