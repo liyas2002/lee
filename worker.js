@@ -3521,7 +3521,7 @@ body::before {
 .header {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow: visible;
   min-height: 176px;
   padding: 16px 0 20px;
   align-items: center;
@@ -3535,22 +3535,29 @@ body::before {
   left: 50%;
   transform: translateX(-50%);
   width: 100vw;
-  height: calc(100% + 32px);
-  background: url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png") center 24% / cover no-repeat;
-  opacity: .92;
+  height: min(100vw, 520px);
+  background-image: url("https://raw.githubusercontent.com/liyas2002/lee/main/73F02C6F-7C02-4C3C-BD11-7450A514F005.png");
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: 100% auto;
+  opacity: .94;
   filter: saturate(.94) contrast(1.04);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0,0,0,.72) 58%, rgba(0,0,0,.22) 82%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0,0,0,.72) 58%, rgba(0,0,0,.22) 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 24%, rgba(0,0,0,.78) 48%, rgba(0,0,0,.30) 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 24%, rgba(0,0,0,.78) 48%, rgba(0,0,0,.30) 72%, transparent 100%);
   pointer-events: none;
 }
 .header::after {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -16px -50vw -16px;
+  top: -16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  height: min(100vw, 520px);
   background:
-    linear-gradient(90deg, rgba(8,10,9,.94) 0%, rgba(8,10,9,.78) 27%, rgba(8,10,9,.18) 60%, rgba(8,10,9,.12) 100%),
-    linear-gradient(to bottom, rgba(8,10,9,.02) 0%, rgba(8,10,9,.08) 42%, rgba(8,10,9,.58) 78%, #0b0d0b 100%);
+    linear-gradient(90deg, rgba(8,10,9,.78) 0%, rgba(8,10,9,.48) 34%, rgba(8,10,9,.08) 72%, rgba(8,10,9,.04) 100%),
+    linear-gradient(to bottom, rgba(8,10,9,.02) 0%, rgba(8,10,9,.06) 38%, rgba(8,10,9,.42) 68%, rgba(11,13,11,.94) 100%);
   pointer-events: none;
 }
 .header .brand, .header .header-actions { position: relative; z-index: 1; }
@@ -3580,8 +3587,8 @@ body::before {
 }
 @media(max-width:520px) {
   .header { min-height: 142px; padding: 10px 0 16px; gap: 8px; }
-  .header::before { width: 100vw; left: 50%; right: auto; background-position: 57% 22%; opacity: .94; }
-  .header::after { inset: -10px -50vw -10px; background: linear-gradient(90deg,rgba(8,10,9,.96) 0%,rgba(8,10,9,.78) 34%,rgba(8,10,9,.12) 100%),linear-gradient(to bottom,rgba(8,10,9,.02) 0%,rgba(8,10,9,.10) 42%,rgba(8,10,9,.65) 80%,#0b0d0b 100%); }
+  .header::before { width: 100vw; left: 50%; right: auto; height: 100vw; background-position: center top; background-size: 100% auto; opacity: .96; }
+  .header::after { top: -10px; left: 50%; transform: translateX(-50%); width: 100vw; height: 100vw; background: linear-gradient(90deg,rgba(8,10,9,.82) 0%,rgba(8,10,9,.42) 38%,rgba(8,10,9,.06) 100%),linear-gradient(to bottom,rgba(8,10,9,.02) 0%,rgba(8,10,9,.08) 42%,rgba(8,10,9,.45) 72%,rgba(11,13,11,.96) 100%); }
   .emlee-signature { right: 5px; bottom: 5px; font-size: 8px; letter-spacing: 2px; }
 }
 
