@@ -2088,7 +2088,7 @@ let supabaseGemsCache = {
 };
 
 async function getSupabaseGemsStats(env, forceRefresh = false) {
-  const supabaseUrl = String(env.SUPABASE_URL || "").trim().replace(/\\/+$/, "");
+  const supabaseUrl = String(env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
   const supabaseKey = String(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY || "").trim();
   if (!supabaseUrl || !supabaseKey) {
     return { configured: false, connected: false, rows: [], stats: new Map(), error: "missing_config" };
