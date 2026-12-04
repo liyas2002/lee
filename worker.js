@@ -18,6 +18,35 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
+      if (url.pathname === "/health" && request.method === "GET") {
+        const supabase = await getSupabaseGemsStats(env);
+        return json({
+          ok: true,
+          worker: "top-chat",
+          supabase: {
+            configured: supabase.configured,
+            connected: supabase.connected,
+            syncedUsers: supabase.rows.length
+          },
+          updatedAt: new Date().toISOString()
+        });
+      }
+      if (url.pathname === "/leaderboard" && request.method === "GET") {
+        const supabase = await getSupabaseGemsStats(env);
+        if (!supabase.connected) {
+          return json({ ok: false, error: "supabase_unavailable" }, 503);
+        }
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 10));
+        const users = [...supabase.rows]
+          .sort((a, b) => Number(b.gems || 0) - Number(a.gems || 0))
+          .slice(0, limit)
+          .map(user => ({
+            channelId: user.channel_id,
+            username: String(user.username || "").replace(/^@+/, ""),
+            gems: Number(user.gems || 0)
+          }));
+        return json({ ok: true, users, updatedAt: new Date().toISOString() });
+      }
       /* =====================================================
          OAUTH START
       ===================================================== */
@@ -2053,6 +2082,83 @@ async function getEmleeViewerStats(env) {
     return new Map();
   }
 }
+let supabaseGemsCache = {
+  expiresAt: 0,
+  result: null
+};
+
+async function getSupabaseGemsStats(env, forceRefresh = false) {
+  const supabaseUrl = String(env.SUPABASE_URL || "").trim().replace(/\\/+$/, "");
+  const supabaseKey = String(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY || "").trim();
+  if (!supabaseUrl || !supabaseKey) {
+    return { configured: false, connected: false, rows: [], stats: new Map(), error: "missing_config" };
+  }
+
+  if (!forceRefresh && supabaseGemsCache.result && Date.now() < supabaseGemsCache.expiresAt) {
+    return supabaseGemsCache.result;
+  }
+
+  try {
+    const response = await fetch(
+      supabaseUrl + "/rest/v1/users?select=channel_id,username,gems",
+      {
+        method: "GET",
+        headers: {
+          apikey: supabaseKey,
+          Authorization: "Bearer " + supabaseKey,
+          Accept: "application/json",
+          "Cache-Control": "no-store"
+        }
+      }
+    );
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Supabase REST HTTP " + response.status + ": " + detail.slice(0, 300));
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error("Supabase users response was not an array");
+
+    const stats = new Map();
+    const rows = [];
+    const channelRows = new Map();
+    for (const row of data) {
+      const channelId = String(row.channel_id || "").trim();
+      if (!channelId) continue;
+      if (channelRows.has(channelId)) {
+        channelRows.set(channelId, null);
+        continue;
+      }
+      channelRows.set(channelId, row);
+    }
+    for (const [channelId, row] of channelRows) {
+      if (!row) continue;
+      const normalized = {
+        channel_id: channelId,
+        username: String(row.username || "").trim().replace(/^@+/, ""),
+        gems: Number(row.gems || 0)
+      };
+      rows.push(normalized);
+      stats.set("channel:" + channelId, normalized);
+    }
+
+    const result = { configured: true, connected: true, rows, stats, error: null };
+    supabaseGemsCache = { result, expiresAt: Date.now() + 30000 };
+    return result;
+  } catch (error) {
+    console.error("Supabase Gems integration failed", error);
+    const result = {
+      configured: true,
+      connected: false,
+      rows: [],
+      stats: new Map(),
+      error: String(error?.message || error)
+    };
+    supabaseGemsCache = { result, expiresAt: Date.now() + 10000 };
+    return result;
+  }
+}
+
 async function announceEmleeModeratorChange(env, action, username) {
   if (!env.EMLEE_API_URL || !env.EMLEE_API_TOKEN) return;
   const message = action === "mod"
@@ -2092,7 +2198,23 @@ async function getDashboard(env) {
 
   // API കോളിന്റെ ആവൃത്തി കുറയ്ക്കാൻ സ്ട്രീം ഡീറ്റെയിൽസ് ലോക്കൽ ഡാറ്റയിൽ നിന്ന് എടുക്കുന്നു
   const users = await getRankedUsers(env);
-  const emleeStats = await getEmleeViewerStats(env);
+  const [emleeStats, supabaseGems] = await Promise.all([
+    getEmleeViewerStats(env),
+    getSupabaseGemsStats(env)
+  ]);
+
+  // Supabase is the authoritative Gems source; keep the existing Apps Script
+  // viewer stats for XP, levels, achievements, game stats and shop inventory.
+  // Match only by immutable YouTube channel ID, never by display name.
+  if (supabaseGems.connected) {
+    for (const [channelKey, wallet] of supabaseGems.stats) {
+      const existing = emleeStats.get(channelKey) || {};
+      emleeStats.set(channelKey, {
+        ...existing,
+        gems: Number(wallet.gems || 0)
+      });
+    }
+  }
 
   const moderatorsResult =
     await env.DB
