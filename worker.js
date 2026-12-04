@@ -2037,18 +2037,15 @@ async function getEmleeViewerStats(env) {
     const stats = new Map();
     const channelStats = new Map();
     (data.viewers || []).forEach(user => {
-      const username = String(user.username || "").trim().replace(/^@+/, "").toLowerCase();
       const channelId = String(user.channelId || "").trim();
-      if (username) stats.set("username:" + username, user);
-      if (channelId) {
-        if (!channelStats.has(channelId)) channelStats.set(channelId, []);
-        channelStats.get(channelId).push(user);
-      }
+      if (!channelId) return;
+      if (!channelStats.has(channelId)) channelStats.set(channelId, []);
+      channelStats.get(channelId).push(user);
     });
-    // Keep all records for a channel instead of letting a later duplicate
-    // username-wallet record overwrite the correct balance.
+    // YouTube channel ID is the sole viewer identity. Never match wallets by
+    // mutable display name; ambiguous duplicate channel wallets stay unresolved.
     for (const [channelId, records] of channelStats) {
-      stats.set("channel:" + channelId, records);
+      stats.set("channel:" + channelId, records.length === 1 ? records[0] : null);
     }
     return stats;
   } catch (error) {
@@ -2193,14 +2190,10 @@ async function getDashboard(env) {
           overrideMap.get(
             user.channel_id
           ) || null;
-        const emleeUsername = String(user.username || "").trim().replace(/^@+/, "").toLowerCase();
         const emleeChannelId = String(user.channel_id || "").trim();
-        const channelWallets = emleeStats.get("channel:" + emleeChannelId) || [];
-        // Prefer the exact live-chat username wallet. If names differ, only
-        // use channel-ID fallback when there is exactly one wallet record.
-        // Never pick an arbitrary duplicate (which can incorrectly show 0 Gems).
-        const emlee = emleeStats.get("username:" + emleeUsername) ||
-          (channelWallets.length === 1 ? channelWallets[0] : {});
+        // All wallet stats are resolved only by immutable YouTube channel ID.
+        // Username changes can never switch a viewer to another wallet.
+        const emlee = emleeStats.get("channel:" + emleeChannelId) || {};
         const rankMovement = rankMovementMap.get(user.channel_id) || {};
         return {
           rank,
