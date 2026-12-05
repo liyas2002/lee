@@ -1528,7 +1528,10 @@ async function updateDailyRankMovements(env) {
   }
 
   const previousById = new Map(previousRows.map(row => [row.channel_id, row]));
+  const previousByRank = new Map(previousRows.map(row => [Number(row.current_rank), row]));
+  const currentById = new Map(users.map((user, index) => [user.channel_id, { user, rank: index + 1 }]));
   const movements = [];
+  const announcedPairs = new Set();
   const changedRankStatements = [];
 
   for (let i = 0; i < users.length; i++) {
@@ -1551,12 +1554,25 @@ async function updateDailyRankMovements(env) {
 
     const delta = Math.abs(previousRank - rank);
     const movement = rank < previousRank ? "up" : "down";
-    movements.push({
-      username: String(user.username || "").trim().replace(/^@+/, ""),
-      direction: movement,
-      points,
-      rankDelta: delta
-    });
+    if (movement === "up") {
+      const displaced = previousByRank.get(rank);
+      const displacedNow = displaced && currentById.get(displaced.channel_id);
+      const pairKey = displaced && [user.channel_id, displaced.channel_id].sort().join(":");
+      if (displaced && displaced.channel_id !== user.channel_id && displacedNow &&
+          displacedNow.rank > rank && !announcedPairs.has(pairKey)) {
+        announcedPairs.add(pairKey);
+        movements.push({
+          username: String(user.username || "").trim().replace(/^@+/, ""),
+          direction: "up",
+          rankDelta: Math.abs(previousRank - rank)
+        });
+        movements.push({
+          username: String(displaced.username || "").trim().replace(/^@+/, ""),
+          direction: "down",
+          rankDelta: Math.abs(Number(displaced.current_rank) - displacedNow.rank)
+        });
+      }
+    }
 
     changedRankStatements.push(env.DB.prepare(`
       UPDATE rank_movement_state
