@@ -7,7 +7,6 @@ const BLOCKED_USERS = new Set([
   "streamelements",
   "nightbot",
   "streamlabs",
-  "liysmv",
   "liyaasmv"
 ]);
 
