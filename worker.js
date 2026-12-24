@@ -4009,6 +4009,13 @@ export default {
 
 
 
+// Scheduled forwarder runs once per minute. Keep its loop below the cron interval
+// and hold the D1 lock slightly longer to prevent overlapping executions.
+const FORWARD_LOCK_MS = 55_000;
+const FORWARD_LOOP_MS = 45_000;
+const FORWARD_MAX_SUBREQUESTS = 45;
+const FORWARD_MIN_POLL_MS = 1_000;
+
 const forwardSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function forwardMessagesToEmlieey(env, liveChatId, messages) {
