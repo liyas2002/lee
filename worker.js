@@ -3999,7 +3999,10 @@ export default {
     try {
       await runBotForwarder(env);
     } catch (error) {
-      console.error("Bot forwarder failed", error);
+      console.error("Bot forwarder failed:", {
+        message: String(error?.message || error),
+        stack: error?.stack || null
+      });
     }
   }
 };
