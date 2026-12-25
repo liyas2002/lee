@@ -4089,7 +4089,7 @@ async function runBotForwarder(env) {
     if (!videoResponse.ok) {
       const text = await videoResponse.text();
       if (videoResponse.status === 403 && /quota/i.test(text)) pausedUntil = Date.now() + 60 * 60 * 1000;
-      console.error("Bot forwarder videos API error", videoResponse.status);
+      console.error("Bot forwarder videos API error", videoResponse.status, text.slice(0, 1500));
       return;
     }
     const videoData = await videoResponse.json();
@@ -4131,7 +4131,7 @@ async function runBotForwarder(env) {
         } else if (chatResponse.status === 400 || chatResponse.status === 404) {
           pageToken = null;
         }
-        console.error("Bot forwarder chat API error", chatResponse.status);
+        console.error("Bot forwarder chat API error", chatResponse.status, text.slice(0, 1500));
         break;
       }
 
