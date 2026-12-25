@@ -3928,8 +3928,6 @@ offline
   <div class="mvp-kicker">mvp of the day</div>
   <div class="mvp-content" id="mvpContent"><span class="mvp-empty">waiting for today's top chatter...</span></div>
 </section>
-<div class="search-tools">
-<input id="viewerSearch" type="search" placeholder="Search name" autocomplete="off">
 <div class="board-tabs" id="boardTabs" aria-label="leaderboard categories">
 <button class="active" data-mode="points" aria-label="chat points"><span class="tab-icon tab-points" aria-hidden="true">⟡</span><span class="tab-label">points</span></button>
 <button data-mode="gems" aria-label="gems"><span class="tab-icon tab-gems" aria-hidden="true">◈</span><span class="tab-label">gems</span></button>
@@ -3939,6 +3937,9 @@ offline
 </div>
 </div>
 <section class="board" id="leaderboard">
+<div class="search-tools">
+<input id="viewerSearch" type="search" placeholder="Search name" autocomplete="off">
+</div>
 <div class="board-head">
 <div class="board-title">
 all chatters
