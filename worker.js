@@ -3286,6 +3286,13 @@ body::before {
 .mini-live-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin:0 0 15px;border:1px solid rgba(160,151,255,.13);border-radius:14px;background:rgba(255,255,255,.025);color:#858ba1;font-size:10px;letter-spacing:.2px}.mini-live-strip b{color:#e7e8f6;font-size:11px}.mini-live-dot{width:6px;height:6px;border-radius:50%;background:#ff527a;box-shadow:0 0 10px #ff527a}.mini-divider{height:13px;width:1px;background:rgba(255,255,255,.12)}.mini-live-strip .stat-chip-icon{white-space:nowrap;flex:0 0 auto}.mini-live-strip .mini-divider{flex:0 0 1px}.mini-stream-title{flex:1 0 100%;max-width:100%;margin-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#737b91}
 .mvp-card{display:flex;align-items:center;gap:12px;margin:0 0 16px;padding:13px 16px;border:1px solid rgba(245,190,82,.24);border-radius:16px;background:linear-gradient(105deg,rgba(245,190,82,.10),rgba(139,92,246,.08),rgba(14,15,29,.7));box-shadow:0 10px 30px rgba(0,0,0,.16)}.mvp-kicker{flex:0 0 auto;color:#f4cf7b;font-size:10px;font-weight:900;letter-spacing:1.1px;text-transform:uppercase}.mvp-content{display:flex;align-items:center;gap:9px;min-width:0;color:#e8e7f5;font-size:12px;font-weight:800}.mvp-content img{width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid rgba(245,190,82,.55)}.mvp-count{color:#f4cf7b;font-size:10px;font-weight:700}.mvp-empty{color:#858ba1;font-size:10px;font-weight:500}
 .podium-section,.board{border:1px solid rgba(160,151,255,.12);border-radius:22px;background:rgba(14,15,29,.72);padding:18px;box-shadow:0 18px 55px rgba(0,0,0,.22);backdrop-filter:blur(18px)}.podium-heading,.board-title{letter-spacing:.3px}.search-tools{margin-top:18px}.search-tools input{border-radius:14px!important;background:rgba(255,255,255,.04)!important;border:1px solid rgba(255,255,255,.09)!important}.board-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.board-tabs::-webkit-scrollbar{display:none}.board-tabs button{flex:0 0 auto;border-radius:999px!important;white-space:nowrap}.user-row{border-radius:14px!important;border:1px solid rgba(255,255,255,.045);margin:6px 0;background:rgba(255,255,255,.018);transition:transform .18s,border-color .18s}.user-row:hover{transform:translateY(-2px);border-color:rgba(145,123,255,.35)}.user-row.top8{background:linear-gradient(100deg,rgba(112,86,255,.12),rgba(255,255,255,.018))}.profile-card{border:1px solid rgba(162,145,255,.25)!important;border-radius:24px!important;background:linear-gradient(145deg,#191832,#0c1020)!important;box-shadow:0 30px 90px rgba(0,0,0,.6)!important}.footer{color:#626a80}
+/* COMPACT SEARCH + SHOW ALL CHATTERS FIRST */
+#leaderboard{margin:0 0 16px;padding:12px 14px}
+#leaderboard .board-head{padding:3px 2px 9px}
+#leaderboard .search-tools{margin:0 0 10px;justify-content:flex-start}
+#leaderboard .search-tools input{flex:0 1 190px;width:190px;max-width:100%;min-width:0;height:36px;padding:8px 11px;font-size:12px;border-radius:10px!important}
+#leaderboard .board-tabs{margin:0 0 8px}
+
 @media(max-width:700px){.app{width:calc(100% - 22px);padding-top:20px}.board-tabs{gap:6px}.board-tabs button{padding:8px 10px;font-size:11px}.mini-live-strip{gap:7px;padding:9px 10px}.mini-stream-title{max-width:100%;width:100%;margin-left:0}}
 
 /* LIVE PULSE ANIMATION */
@@ -3913,21 +3920,14 @@ offline
 <div class="emlee-signature" aria-label="emLee">emLee</div>
 </header>
 
-<section class="mini-live-strip" id="miniLiveStrip" aria-label="stream summary">
-<span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><b id="watching">—</b> watching</span>
-  <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><b id="chatters">—</b> chatters</span>
-  <span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><b id="duration">—</b> duration</span>
-  <span class="mini-stream-title" id="streamTitle">loading stream…</span>
-</section>
-<div id="liveActivityOverlay" aria-live="polite" aria-atomic="false"></div>
-<section class="podium-section">
-  <div class="podium-heading">top 3 chatters</div>
-  <div id="topPodium" class="podium-grid"></div>
-</section>
-<section class="mvp-card" id="mvpCard" aria-label="mvp of the day">
-  <div class="mvp-kicker">mvp of the day</div>
-  <div class="mvp-content" id="mvpContent"><span class="mvp-empty">waiting for today's top chatter...</span></div>
-</section>
+<section class="board" id="leaderboard">
+<div class="board-head">
+<div class="board-title">all chatters</div>
+<div id="updated" class="board-meta">updating...</div>
+</div>
+<div class="search-tools">
+<input id="viewerSearch" type="search" placeholder="Search name" autocomplete="off">
+</div>
 <div class="board-tabs" id="boardTabs" aria-label="leaderboard categories">
 <button class="active" data-mode="points" aria-label="chat points"><span class="tab-icon tab-points" aria-hidden="true">⟡</span><span class="tab-label">points</span></button>
 <button data-mode="gems" aria-label="gems"><span class="tab-icon tab-gems" aria-hidden="true">◈</span><span class="tab-label">gems</span></button>
@@ -3935,30 +3935,24 @@ offline
 <button data-mode="level" aria-label="level"><span class="tab-icon tab-level" aria-hidden="true">♛</span><span class="tab-label">level</span></button>
 <button data-mode="mods" aria-label="moderators"><span class="tab-icon tab-mods" aria-hidden="true">⛨</span><span class="tab-label">mods</span></button>
 </div>
+<div id="userList" class="user-list">
+<div class="empty">loading leaderboard...</div>
 </div>
-<section class="board" id="leaderboard">
-<div class="search-tools">
-<input id="viewerSearch" type="search" placeholder="Search name" autocomplete="off">
-</div>
-<div class="board-head">
-<div class="board-title">
-all chatters
-</div>
-<div
-  id="updated"
-  class="board-meta"
->
-updating...
-</div>
-</div>
-<div
-  id="userList"
-  class="user-list"
->
-<div class="empty">
-loading leaderboard...
-</div>
-</div>
+</section>
+<section class="mini-live-strip" id="miniLiveStrip" aria-label="stream summary">
+<span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><b id="watching">—</b> watching</span>
+<span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><b id="chatters">—</b> chatters</span>
+<span class="mini-divider"></span><span class="stat-chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><b id="duration">—</b> duration</span>
+<span class="mini-stream-title" id="streamTitle">loading stream…</span>
+</section>
+<div id="liveActivityOverlay" aria-live="polite" aria-atomic="false"></div>
+<section class="podium-section">
+<div class="podium-heading">top 3 chatters</div>
+<div id="topPodium" class="podium-grid"></div>
+</section>
+<section class="mvp-card" id="mvpCard" aria-label="mvp of the day">
+<div class="mvp-kicker">mvp of the day</div>
+<div class="mvp-content" id="mvpContent"><span class="mvp-empty">waiting for today's top chatter...</span></div>
 </section>
 <div class="profile-modal" id="profileModal">
 <div class="profile-card">
