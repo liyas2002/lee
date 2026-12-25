@@ -3255,15 +3255,20 @@ body::before {
 .podium-section{margin:18px 0 20px;padding:18px;border:1px solid rgba(255,255,255,.075);border-radius:20px;background:linear-gradient(145deg,rgba(130,90,255,.10),rgba(50,110,255,.045))}
 .podium-heading{font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#aab2c7;margin-bottom:14px}
 .podium-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
-.podium-card{min-width:0;position:relative;isolation:isolate;overflow:hidden;text-align:center;padding:10px 6px;border:1px solid rgba(255,255,255,.13);border-radius:15px;background:rgba(15,17,30,.72);cursor:pointer;transition:transform .2s,border-color .2s;box-shadow:0 8px 22px rgba(0,0,0,.22)}
-.podium-card .podium-bg{position:absolute;inset:-10px;width:calc(100% + 20px);height:calc(100% + 20px);object-fit:cover;filter:blur(13px) saturate(1.2);opacity:.34;z-index:-2;pointer-events:none}
-.podium-card .podium-glass{position:absolute;inset:0;background:linear-gradient(160deg,rgba(12,14,27,.40),rgba(10,12,24,.82));z-index:-1;pointer-events:none}
-.podium-card > :not(.podium-bg):not(.podium-glass){position:relative;z-index:1}
-.podium-card.first{border-color:rgba(233,198,109,.62);background:rgba(30,24,31,.66);box-shadow:0 8px 28px rgba(233,198,109,.12)}
+.podium-card{min-width:0;position:relative;isolation:isolate;overflow:hidden;text-align:center;padding:8px 4px 9px;border:1px solid rgba(255,255,255,.13);border-radius:13px;background:rgba(15,17,30,.72);cursor:pointer;transition:transform .2s,border-color .2s;box-shadow:0 7px 18px rgba(0,0,0,.22)}
+.podium-card .podium-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(12px) saturate(1.25);opacity:.48;z-index:0;pointer-events:none;transform:scale(1.12)}
+.podium-card .podium-glass{position:absolute;inset:0;background:linear-gradient(160deg,rgba(12,14,27,.30),rgba(10,12,24,.70));z-index:1;pointer-events:none}
+.podium-card > :not(.podium-bg):not(.podium-glass){position:relative;z-index:2}
+.podium-card.first{border-color:rgba(233,198,109,.62);background:rgba(30,24,31,.42);box-shadow:0 7px 22px rgba(233,198,109,.12)}
 .podium-card.second{border-color:rgba(205,216,230,.38)}
 .podium-card.third{border-color:rgba(190,125,82,.42)}
-.podium-card .podium-avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.68);box-shadow:0 3px 14px rgba(0,0,0,.28)}
-.podium-card.first .podium-avatar{width:50px;height:50px}
+.podium-card .podium-avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.72);box-shadow:0 3px 12px rgba(0,0,0,.28)}
+.podium-card.first .podium-avatar{width:43px;height:43px}
+.podium-grid{gap:7px}
+.podium-card .podium-rank{font-size:10px;margin-bottom:5px}
+.podium-card .podium-name{font-size:11px;margin:6px auto 3px}
+.podium-card .podium-points{font-size:16px;line-height:1.15}
+.podium-card .podium-label{font-size:8px;letter-spacing:.8px}
 .podium-card:hover{transform:translateY(-3px);border-color:rgba(155,125,255,.55)}
 .podium-card.first{order:2;transform:translateY(-8px);background:linear-gradient(160deg,rgba(255,203,92,.19),rgba(255,255,255,.035));border-color:rgba(233,198,109,.42)}
 .podium-card.second{order:1;background:linear-gradient(160deg,rgba(205,216,230,.15),rgba(255,255,255,.035));border-color:rgba(205,216,230,.34)}
