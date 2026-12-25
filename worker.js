@@ -968,7 +968,7 @@ async function maybeCollectChat(env) {
 }
 /* =========================================================
    BAD-WORD MODERATION
-   1st: 10s timeout + 50 points
+   1st: 1m timeout + 50 points
    2nd: 5m timeout + 100 points
    3rd+: 30m timeout + 400 points
 ========================================================= */
@@ -995,7 +995,8 @@ function isBadWordAbuseMessage(value) {
   // Explicit abuse words requested for moderation.
   const directAbuseWords = new Set([
     "badword", "panni", "thayoli", "fuck", "fucking", "fucked",
-    "andi", "myrle", "oombi", "oombiya", "oombiy", "mula"
+    "andi", "myrle", "oombi", "oombiya", "oombiy", "mula",
+    "pari", "pri", "parii", "prii"
   ]);
   if (candidates.some(word => directAbuseWords.has(word))) return true;
 
@@ -1065,7 +1066,7 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   const strikeRow = await env.DB.prepare(`SELECT strikes FROM bad_word_strikes WHERE channel_id = ?`).bind(channelId).first();
   const strike = Math.max(1, Number(strikeRow?.strikes || 1));
   const tier = strike === 1 ? 1 : strike === 2 ? 2 : 3;
-  const timeoutSeconds = tier === 1 ? 10 : tier === 2 ? 300 : 1800;
+  const timeoutSeconds = tier === 1 ? 60 : tier === 2 ? 300 : 1800;
   const pointsDeduction = tier === 1 ? 50 : tier === 2 ? 100 : 400;
   const now = new Date().toISOString();
 
