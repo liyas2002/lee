@@ -3967,7 +3967,7 @@ const FORWARD_LOCK_MS = 58_000;
 const FORWARD_LOOP_MS = 55_000;
 const FORWARD_MAX_SUBREQUESTS = 45;
 const FORWARD_BUSY_POLL_MS = 1_000;
-const FORWARD_QUIET_POLL_MS = 1_000;
+const FORWARD_QUIET_POLL_MS = 20_000;
 const FORWARD_QUIET_AFTER_MS = 5 * 60 * 1000;
 
 const forwardSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
