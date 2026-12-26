@@ -3963,11 +3963,11 @@ export default {
 
 // Scheduled forwarder runs once per minute. Keep its loop below the cron interval
 // and hold the D1 lock slightly longer to prevent overlapping executions.
-const FORWARD_LOCK_MS = 55_000;
-const FORWARD_LOOP_MS = 45_000;
+const FORWARD_LOCK_MS = 58_000;
+const FORWARD_LOOP_MS = 55_000;
 const FORWARD_MAX_SUBREQUESTS = 45;
-const FORWARD_BUSY_POLL_MS = 5_000;
-const FORWARD_QUIET_POLL_MS = 20_000;
+const FORWARD_BUSY_POLL_MS = 1_000;
+const FORWARD_QUIET_POLL_MS = 1_000;
 const FORWARD_QUIET_AFTER_MS = 5 * 60 * 1000;
 
 const forwardSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -4123,7 +4123,7 @@ async function runBotForwarder(env) {
         subrequests += 2; // Apps Script answers through a redirect
         if (!confirmed) {
           // Keep the old page token so the same messages are retried.
-          await forwardSleep(3000);
+          await forwardSleep(1000);
           continue;
         }
       }
