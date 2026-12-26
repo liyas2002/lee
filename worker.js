@@ -1123,51 +1123,33 @@ async function applyBadWordModeration(env, liveChatId, message, channelId, usern
   return { strike, tier, timeoutApplied };
 }
 
+// The cron is the only YouTube chat reader. It saves new messages in chat_inbox;
+// this function counts them, so the website costs no chat/video quota.
+const INBOX_TABLE_SQL = `CREATE TABLE IF NOT EXISTS chat_inbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  live_chat_id TEXT,
+  actual_start_time TEXT,
+  items TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+)`;
+const INBOX_MESSAGES_PER_RUN = 40;
+
 async function collectChat(env) {
-  const apiKey =
-    env.YOUTUBE_API_KEY;
-  const videoId =
-    getVideoId(env);
-  if (!apiKey) {
-    throw new Error(
-      "YOUTUBE_API_KEY is missing"
-    );
+  await env.DB.prepare(INBOX_TABLE_SQL).run();
+  const state = await env.DB.prepare(
+    "SELECT live_chat_id, actual_start_time FROM stream_state WHERE id = 1"
+  ).first();
+  const inbox = (await env.DB.prepare(
+    "SELECT id, live_chat_id, actual_start_time, items FROM chat_inbox ORDER BY id LIMIT 20"
+  ).all()).results || [];
+
+  if (!inbox.length) {
+    if (state?.live_chat_id) await maybeSyncModerators(env, state.live_chat_id, false);
+    return;
   }
-  /* ---------------------------------------------------------
-     CURRENT STREAM
-  --------------------------------------------------------- */
-  const state =
-    await env.DB
-      .prepare(`
-        SELECT
-          live_chat_id,
-          next_page_token
-        FROM stream_state
-        WHERE id = 1
-      `)
-      .first();
-  
-  let liveChatId = state?.live_chat_id || null;
-  const videoUrl =
-    "https://www.googleapis.com/youtube/v3/videos" +
-    "?part=liveStreamingDetails,snippet" +
-    "&id=" +
-    encodeURIComponent(videoId) +
-    "&key=" +
-    encodeURIComponent(apiKey);
-  const videoResponse = await fetch(videoUrl);
-  if (!videoResponse.ok) {
-    const text = await videoResponse.text();
-    throw new Error(
-      "YouTube videos API error: " + videoResponse.status + " " + text
-    );
-  }
-  const videoData = await videoResponse.json();
-  const video = videoData.items?.[0];
-  const actualStartTime = video?.liveStreamingDetails?.actualStartTime || null;
-  const activeLiveChatId = video?.liveStreamingDetails?.activeLiveChatId || null;
-  
-  if (!activeLiveChatId) {
+
+  // Stream ended
+  if (!inbox[0].live_chat_id) {
     await env.DB.prepare(`
       UPDATE stream_state
       SET live_chat_id = NULL, next_page_token = NULL, actual_start_time = NULL, updated_at = ?
@@ -1175,12 +1157,21 @@ async function collectChat(env) {
     `).bind(new Date().toISOString()).run();
     await env.DB.prepare(`DELETE FROM live_moderators`).run();
     await env.DB.prepare(`DELETE FROM auto_moderators`).run();
-    return 30000;
+    await env.DB.prepare("DELETE FROM chat_inbox WHERE id = ?").bind(inbox[0].id).run();
+    return;
   }
-  
-  const previousChatId = liveChatId;
-  liveChatId = activeLiveChatId;
-  const isNewStream = previousChatId !== liveChatId;
+
+  const liveChatId = inbox[0].live_chat_id;
+  const actualStartTime = inbox[0].actual_start_time || state?.actual_start_time || null;
+  const messages = [];
+  let lastInboxId = inbox[0].id;
+  for (const row of inbox) {
+    if (row.live_chat_id !== liveChatId || messages.length >= INBOX_MESSAGES_PER_RUN) break;
+    messages.push(...JSON.parse(row.items));
+    lastInboxId = row.id;
+  }
+
+  const isNewStream = state?.live_chat_id !== liveChatId;
   /* ---------------------------------------------------------
      RESET LEADERBOARD ON NEW STREAM
   --------------------------------------------------------- */
@@ -1213,65 +1204,6 @@ async function collectChat(env) {
       .bind(liveChatId)
       .run();
   }
-  let pageToken =
-    null;
-  if (
-    !isNewStream &&
-    state?.next_page_token
-  ) {
-    pageToken =
-      state.next_page_token;
-  }
-  /* ---------------------------------------------------------
-     LIVE CHAT MESSAGES
-  --------------------------------------------------------- */
-  let chatUrl =
-    "https://www.googleapis.com/youtube/v3/liveChat/messages" +
-    "?liveChatId=" +
-    encodeURIComponent(liveChatId) +
-    "&part=snippet,authorDetails" +
-    "&maxResults=200" +
-    "&key=" +
-    encodeURIComponent(apiKey);
-  if (pageToken) {
-    chatUrl +=
-      "&pageToken=" +
-      encodeURIComponent(pageToken);
-  }
-  const chatResponse =
-    await fetch(chatUrl);
-  if (!chatResponse.ok) {
-    const text =
-      await chatResponse.text();
-    if (
-      chatResponse.status === 400 ||
-      chatResponse.status === 404
-    ) {
-      await env.DB
-        .prepare(`
-          UPDATE stream_state
-          SET
-            next_page_token = NULL,
-            updated_at = ?
-          WHERE id = 1
-        `)
-        .bind(
-          new Date().toISOString()
-        )
-        .run();
-      return 10000;
-    }
-    throw new Error(
-      "YouTube live chat API error: " +
-      chatResponse.status +
-      " " +
-      text
-    );
-  }
-  const chatData =
-    await chatResponse.json();
-  const messages =
-    chatData.items || [];
   await env.DB.prepare(`
     CREATE TABLE IF NOT EXISTS recent_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1426,24 +1358,20 @@ async function collectChat(env) {
   --------------------------------------------------------- */
   await updateDailyRankMovements(env);
   /* ---------------------------------------------------------
-     SAVE CHAT PAGINATION
+     SAVE STREAM STATE
   --------------------------------------------------------- */
-  const nextPageToken =
-    chatData.nextPageToken ||
-    null;
   await env.DB
     .prepare(`
       UPDATE stream_state
       SET
         live_chat_id = ?,
-        next_page_token = ?,
+        next_page_token = NULL,
         actual_start_time = ?,
         updated_at = ?
       WHERE id = 1
     `)
     .bind(
       liveChatId,
-      nextPageToken,
       actualStartTime,
       new Date().toISOString()
     )
@@ -1457,7 +1385,7 @@ async function collectChat(env) {
     isNewStream
   );
 
-  return Math.max(1000, Number(chatData.pollingIntervalMillis) || 5000);
+  await env.DB.prepare("DELETE FROM chat_inbox WHERE id <= ?").bind(lastInboxId).run();
 }
 /* =========================================================
    MODERATOR DATA
@@ -4038,7 +3966,9 @@ export default {
 const FORWARD_LOCK_MS = 55_000;
 const FORWARD_LOOP_MS = 45_000;
 const FORWARD_MAX_SUBREQUESTS = 45;
-const FORWARD_MIN_POLL_MS = 1_000;
+const FORWARD_BUSY_POLL_MS = 5_000;
+const FORWARD_QUIET_POLL_MS = 20_000;
+const FORWARD_QUIET_AFTER_MS = 5 * 60 * 1000;
 
 const forwardSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -4081,9 +4011,15 @@ async function runBotForwarder(env) {
       lock_until INTEGER NOT NULL DEFAULT 0,
       paused_until INTEGER NOT NULL DEFAULT 0
     )`),
-    env.DB.prepare(`INSERT OR IGNORE INTO bot_forward_state (id) VALUES (1)`)
+    env.DB.prepare(`INSERT OR IGNORE INTO bot_forward_state (id) VALUES (1)`),
+    env.DB.prepare(INBOX_TABLE_SQL),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_activity (
+      id INTEGER PRIMARY KEY CHECK (id = 1), last_message_at INTEGER NOT NULL
+    )`),
+    // Points not collected within 24 hours are dropped so the table stays small.
+    env.DB.prepare("DELETE FROM chat_inbox WHERE created_at < ?").bind(started - 86_400_000)
   ]);
-  subrequests += 2;
+  subrequests += 5;
 
   // Only one run at a time; a run that finds the lock taken simply exits.
   const lock = await env.DB.prepare(`
@@ -4101,11 +4037,23 @@ async function runBotForwarder(env) {
   let liveChatId = state?.live_chat_id || null;
   let pageToken = state?.page_token || null;
   let pausedUntil = 0;
+  let actualStartTime = null;
+  const saveToInbox = async (chatId, items) => {
+    await env.DB.prepare(
+      "INSERT INTO chat_inbox (live_chat_id, actual_start_time, items, created_at) VALUES (?, ?, ?, ?)"
+    ).bind(chatId, actualStartTime, JSON.stringify(items), Date.now()).run();
+    subrequests++;
+  };
+
+  const activity = await env.DB.prepare("SELECT last_message_at FROM bot_activity WHERE id = 1").first();
+  subrequests++;
+  let lastMessageAt = Number(activity?.last_message_at || 0);
+  const savedMessageAt = lastMessageAt;
 
   try {
     const videoResponse = await fetch(
       "https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails" +
-      "&fields=" + encodeURIComponent("items(liveStreamingDetails(activeLiveChatId))") +
+      "&fields=" + encodeURIComponent("items(liveStreamingDetails(activeLiveChatId,actualStartTime))") +
       "&id=" + encodeURIComponent(getVideoId(env)) +
       "&key=" + encodeURIComponent(env.YOUTUBE_API_KEY)
     );
@@ -4118,7 +4066,9 @@ async function runBotForwarder(env) {
     }
     const videoData = await videoResponse.json();
     const activeChatId = videoData?.items?.[0]?.liveStreamingDetails?.activeLiveChatId || null;
+    actualStartTime = videoData?.items?.[0]?.liveStreamingDetails?.actualStartTime || null;
     if (!activeChatId) {
+      if (liveChatId) await saveToInbox(null, []);
       liveChatId = null;
       pageToken = null;
       return;
@@ -4126,6 +4076,8 @@ async function runBotForwarder(env) {
     if (activeChatId !== liveChatId) {
       liveChatId = activeChatId;
       pageToken = null; // new stream: start fresh
+      lastMessageAt = Date.now();
+      await saveToInbox(liveChatId, []);
     }
 
     // After a restart or new stream, do not replay old chat; only the last minute.
@@ -4175,14 +4127,27 @@ async function runBotForwarder(env) {
           continue;
         }
       }
+      if (toSend.length) {
+        await saveToInbox(liveChatId, toSend);
+        lastMessageAt = Date.now();
+      }
       coldStart = false;
       pageToken = data.nextPageToken || pageToken;
 
-      const waitMs = Math.max(FORWARD_MIN_POLL_MS, Number(data.pollingIntervalMillis) || 0);
+      const quiet = Date.now() - lastMessageAt > FORWARD_QUIET_AFTER_MS;
+      const waitMs = Math.max(
+        quiet ? FORWARD_QUIET_POLL_MS : FORWARD_BUSY_POLL_MS,
+        Number(data.pollingIntervalMillis) || 0
+      );
       if (Date.now() - started + waitMs >= FORWARD_LOOP_MS) break;
       await forwardSleep(waitMs);
     }
   } finally {
+    if (lastMessageAt !== savedMessageAt) {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO bot_activity (id, last_message_at) VALUES (1, ?)"
+      ).bind(lastMessageAt).run().catch(error => console.error("Activity save failed", error));
+    }
     await env.DB.prepare(`
       UPDATE bot_forward_state
       SET live_chat_id = ?, page_token = ?, lock_until = 0, paused_until = ?
