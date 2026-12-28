@@ -2015,9 +2015,8 @@ async function getEmleeViewerStats(env) {
       if (!channelStats.has(channelId)) channelStats.set(channelId, []);
       channelStats.get(channelId).push(user);
     });
-    // YouTube channel ID is the sole viewer identity. Legacy duplicate rows
-    // are normalized into one dashboard wallet using the highest verified
-    // Gems balance (never sum duplicates, which could double-credit viewers).
+    // YouTube channel ID is the sole viewer identity. Legacy duplicate
+    // Apps Script wallet records are grouped without double-counting balances.
     for (const [channelId, records] of channelStats) {
       const ordered = records.slice().sort((a, b) =>
         Number(b.gems || 0) - Number(a.gems || 0) ||
@@ -2025,16 +2024,26 @@ async function getEmleeViewerStats(env) {
       );
       const canonical = ordered[0] || null;
       if (canonical) {
-        stats.set("channel:" + channelId, {
+        const merged = {
           ...canonical,
           channel_id: channelId,
-          gems: Math.max(0, ...records.map(row => Number(row.gems || 0)).filter(Number.isFinite))
-        });
+          gems: Math.max(0, ...records.map(row => Number(row.gems || 0)).filter(Number.isFinite)),
+          xp: Math.max(0, ...records.map(row => Number(row.xp || 0)).filter(Number.isFinite)),
+          wins: Math.max(0, ...records.map(row => Number(row.wins || 0)).filter(Number.isFinite)),
+          messages: Math.max(0, ...records.map(row => Number(row.messages || 0)).filter(Number.isFinite)),
+          streak: Math.max(0, ...records.map(row => Number(row.streak || 0)).filter(Number.isFinite)),
+          achievements: [...new Set(records.flatMap(row => Array.isArray(row.achievements) ? row.achievements : []))]
+        };
+        merged.gameStats = Object.assign({}, ...records.map(row => row.gameStats && typeof row.gameStats === "object" ? row.gameStats : {}));
+        for (const game of Object.keys(merged.gameStats)) {
+          merged.gameStats[game] = Math.max(0, ...records.map(row => Number(row.gameStats?.[game] || 0)).filter(Number.isFinite));
+        }
+        stats.set("channel:" + channelId, merged);
         if (records.length > 1) {
-          console.warn("Supabase duplicate Gems wallets grouped for dashboard", {
+          console.warn("Apps Script duplicate viewer wallets grouped for dashboard", {
             channelId,
             rows: records.length,
-            selectedGems: Number(canonical.gems || 0)
+            selectedGems: merged.gems
           });
         }
       }
@@ -2088,21 +2097,26 @@ async function getSupabaseGemsStats(env, forceRefresh = false) {
     for (const row of data) {
       const channelId = String(row.channel_id || "").trim();
       if (!channelId) continue;
-      if (channelRows.has(channelId)) {
-        channelRows.set(channelId, null);
-        continue;
-      }
-      channelRows.set(channelId, row);
+      if (!channelRows.has(channelId)) channelRows.set(channelId, []);
+      channelRows.get(channelId).push(row);
     }
-    for (const [channelId, row] of channelRows) {
-      if (!row) continue;
+    for (const [channelId, records] of channelRows) {
+      const ordered = records.slice().sort((a, b) => Number(b.gems || 0) - Number(a.gems || 0));
+      const canonical = ordered[0] || {};
       const normalized = {
         channel_id: channelId,
-        username: String(row.username || "").trim().replace(/^@+/, ""),
-        gems: Number(row.gems || 0)
+        username: String(canonical.username || records.find(row => row.username)?.username || "").trim().replace(/^@+/, ""),
+        gems: Math.max(0, ...records.map(row => Number(row.gems || 0)).filter(Number.isFinite))
       };
       rows.push(normalized);
       stats.set("channel:" + channelId, normalized);
+      if (records.length > 1) {
+        console.warn("Supabase duplicate Gems rows grouped for dashboard", {
+          channelId,
+          rows: records.length,
+          gems: normalized.gems
+        });
+      }
     }
 
     const result = { configured: true, connected: true, rows, stats, error: null };
