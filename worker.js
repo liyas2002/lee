@@ -2015,10 +2015,29 @@ async function getEmleeViewerStats(env) {
       if (!channelStats.has(channelId)) channelStats.set(channelId, []);
       channelStats.get(channelId).push(user);
     });
-    // YouTube channel ID is the sole viewer identity. Never match wallets by
-    // mutable display name; ambiguous duplicate channel wallets stay unresolved.
+    // YouTube channel ID is the sole viewer identity. Legacy duplicate rows
+    // are normalized into one dashboard wallet using the highest verified
+    // Gems balance (never sum duplicates, which could double-credit viewers).
     for (const [channelId, records] of channelStats) {
-      stats.set("channel:" + channelId, records.length === 1 ? records[0] : null);
+      const ordered = records.slice().sort((a, b) =>
+        Number(b.gems || 0) - Number(a.gems || 0) ||
+        Number(b.xp || 0) - Number(a.xp || 0)
+      );
+      const canonical = ordered[0] || null;
+      if (canonical) {
+        stats.set("channel:" + channelId, {
+          ...canonical,
+          channel_id: channelId,
+          gems: Math.max(0, ...records.map(row => Number(row.gems || 0)).filter(Number.isFinite))
+        });
+        if (records.length > 1) {
+          console.warn("Supabase duplicate Gems wallets grouped for dashboard", {
+            channelId,
+            rows: records.length,
+            selectedGems: Number(canonical.gems || 0)
+          });
+        }
+      }
     }
     return stats;
   } catch (error) {
