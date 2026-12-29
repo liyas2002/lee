@@ -4,6 +4,7 @@ const OAUTH_REDIRECT_URI =
   "https://top-chat.liyasmuhammedmvuae.workers.dev/oauth/callback";
 const BLOCKED_USERS = new Set([
   "emlee.y",
+  "emlieey",
   "streamelements",
   "nightbot",
   "streamlabs",
