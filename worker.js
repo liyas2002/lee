@@ -114,6 +114,18 @@ const topChatWorker = {
         if(!row||!row.claimed_channel_id||Number(row.expires_at)<=now||row.used_at) return json({ok:false,error:"code_not_claimed_or_expired"},409);
         const used=await env.DB.prepare("UPDATE viewer_login_codes SET used_at=? WHERE code=? AND browser_hash=? AND used_at IS NULL AND expires_at>? AND claimed_channel_id IS NOT NULL").bind(now,row.code,hash,now).run(); if(Number(used.meta?.changes||0)!==1) return json({ok:false,error:"code_already_used"},409);
         const token=base64Url(crypto.getRandomValues(new Uint8Array(48))); const expires=now+VIEWER_SESSION_DAYS*86400000; await env.DB.prepare("DELETE FROM viewer_sessions WHERE expires_at<=?").bind(now).run(); await env.DB.prepare("INSERT INTO viewer_sessions (token_hash,channel_id,username,created_at,expires_at) VALUES (?,?,?,?,?)").bind(await hashViewerToken(token),row.claimed_channel_id,row.claimed_username,now,expires).run();
+        // Announce only after the login code is consumed and the session is saved.
+        // The atomic used_at update above guarantees one announcement per login.
+        const loginName = String(row.claimed_username || "viewer").trim().replace(/^@+/, "").slice(0, 50);
+        try {
+          const announcement = await callEmleeShopApi(env, {
+            action: "announce",
+            message: "@" + loginName + " logged into Top Chat! ✅"
+          });
+          if (!announcement.ok) console.error("Top Chat login announcement was not confirmed", announcement);
+        } catch (error) {
+          console.error("Top Chat login announcement failed", error);
+        }
         return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json; charset=UTF-8","cache-control":"no-store","set-cookie":`${VIEWER_SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${VIEWER_SESSION_DAYS*86400}`}});
       }
       if (url.pathname === "/api/shop" && request.method === "GET") {
