@@ -1144,7 +1144,8 @@ const INBOX_TABLE_SQL = `CREATE TABLE IF NOT EXISTS chat_inbox (
   items TEXT NOT NULL,
   created_at INTEGER NOT NULL
 )`;
-const INBOX_MESSAGES_PER_RUN = 40;
+// Process a larger backlog chunk per collector pass without loading the whole inbox.
+const INBOX_MESSAGES_PER_RUN = 500;
 
 async function collectChat(env) {
   await env.DB.prepare(INBOX_TABLE_SQL).run();
@@ -1152,7 +1153,7 @@ async function collectChat(env) {
     "SELECT live_chat_id, actual_start_time FROM stream_state WHERE id = 1"
   ).first();
   const inbox = (await env.DB.prepare(
-    "SELECT id, live_chat_id, actual_start_time, items FROM chat_inbox ORDER BY id LIMIT 20"
+    "SELECT id, live_chat_id, actual_start_time, items FROM chat_inbox ORDER BY id LIMIT 500"
   ).all()).results || [];
 
   if (!inbox.length) {
