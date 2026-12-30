@@ -1401,11 +1401,6 @@ async function collectChat(env) {
     )
   `).run().catch(() => {});
   /* ---------------------------------------------------------
-     DAILY RANK MOVEMENT TRACKING + EMLIEEY ANNOUNCEMENT
-     Movement state persists for the full India calendar day.
-  --------------------------------------------------------- */
-  await updateDailyRankMovements(env);
-  /* ---------------------------------------------------------
      SAVE STREAM STATE
   --------------------------------------------------------- */
   await env.DB
@@ -1424,16 +1419,31 @@ async function collectChat(env) {
       new Date().toISOString()
     )
     .run();
+
+  await env.DB.prepare("DELETE FROM chat_inbox WHERE id <= ?").bind(lastInboxId).run();
+
+  /* ---------------------------------------------------------
+     DAILY RANK MOVEMENT TRACKING + EMLIEEY ANNOUNCEMENT
+     Movement state persists for the full India calendar day.
+  --------------------------------------------------------- */
+  try {
+    await updateDailyRankMovements(env);
+  } catch (error) {
+    console.error("Daily rank movement update failed", error);
+  }
+
   /* ---------------------------------------------------------
      MODERATOR SYNC
   --------------------------------------------------------- */
-  await maybeSyncModerators(
-    env,
-    liveChatId,
-    isNewStream
-  );
-
-  await env.DB.prepare("DELETE FROM chat_inbox WHERE id <= ?").bind(lastInboxId).run();
+  try {
+    await maybeSyncModerators(
+      env,
+      liveChatId,
+      isNewStream
+    );
+  } catch (error) {
+    console.error("Moderator sync failed", error);
+  }
 }
 /* =========================================================
    MODERATOR DATA
