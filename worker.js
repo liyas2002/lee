@@ -3260,7 +3260,7 @@ body::before {
 .profile-vip-crown{display:none;position:absolute;right:-5px;bottom:-4px;width:28px;height:28px;place-items:center;border-radius:50%;border:2px solid #17152a;background:linear-gradient(145deg,#ffe9a1,#d99b2d);color:#51330a;font-size:17px;font-weight:900;box-shadow:0 3px 12px rgba(255,190,65,.4)}
 .profile-identity{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
 .profile-identity strong.profile-name-colored{color:#ffd978;text-shadow:0 0 16px rgba(255,196,83,.28)}
-.profile-shop-badges{display:none;flex-wrap:wrap;gap:6px;margin-top:8px;max-width:100%}
+.profile-meta-line{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:7px;min-width:0}.profile-meta-line .profile-rank-line{margin-top:0;white-space:nowrap}.profile-meta-line .profile-role{margin-top:0;padding:5px 9px}.profile-meta-line .profile-shop-badges{margin-top:0;display:none;align-items:center;gap:5px;width:auto}.profile-meta-line .profile-shop-badges:not(:empty){display:flex}
 .profile-shop-badge{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:5px 8px;border-radius:999px;font-size:9px;line-height:1.1;font-weight:850;letter-spacing:.45px;white-space:nowrap;border:1px solid rgba(255,255,255,.13);background:rgba(255,255,255,.055);color:#dce0f3}
 .profile-vip-badge{color:#ffe5a0;border-color:rgba(255,205,104,.42);background:rgba(255,194,74,.11)}
 .profile-title-badge{color:#e8d5ff;border-color:rgba(190,139,255,.38);background:rgba(150,91,225,.13)}
@@ -4006,7 +4006,7 @@ offline
 <div class="profile-modal" id="profileModal">
 <div class="profile-card">
 <button class="profile-close" id="profileClose"><span>Close</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-<div class="profile-head"><div class="profile-avatar-wrap"><img id="profileAvatar" alt=""><svg id="profileCrown" class="profile-crown" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-11 5.5 4.5L12 4l2.5 7.5L20 7l2 11H2Z" fill="currentColor"/><path d="M3 20h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="profileVipCrown" class="profile-vip-crown" aria-label="vip" title="vip">♛</span></div><div class="profile-identity"><strong id="profileName"></strong><div id="profileShopBadges" class="profile-shop-badges"></div><div id="profileRank" class="profile-rank-line"></div><div id="profileRole" class="profile-role"></div></div></div>
+<div class="profile-head"><div class="profile-avatar-wrap"><img id="profileAvatar" alt=""><svg id="profileCrown" class="profile-crown" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-11 5.5 4.5L12 4l2.5 7.5L20 7l2 11H2Z" fill="currentColor"/><path d="M3 20h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="profileVipCrown" class="profile-vip-crown" aria-label="vip" title="vip">♛</span></div><div class="profile-identity"><strong id="profileName"></strong><div class="profile-meta-line"><div id="profileRank" class="profile-rank-line"></div><div id="profileRole" class="profile-role"></div><div id="profileShopBadges" class="profile-shop-badges"></div></div></div></div>
 <div class="profile-grid" id="profileStats"></div>
 <div id="profileAchievements"></div>
 <div id="profileInteractions" class="profile-interactions"></div>
