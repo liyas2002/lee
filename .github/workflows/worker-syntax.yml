@@ -4,6 +4,8 @@ on:
     paths:
       - "worker.js"
       - ".github/workflows/worker-syntax.yml"
+  pull_request:
+    branches: ["main"]
 jobs:
   syntax:
     runs-on: ubuntu-latest
