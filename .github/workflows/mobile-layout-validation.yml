@@ -1,8 +1,8 @@
 name: Mobile layout validation
 on:
-  push:
+  pull_request:
     branches:
-      - mobile-compact-390
+      - main
 jobs:
   syntax-and-390-css:
     runs-on: ubuntu-latest
