@@ -1,0 +1,28 @@
+name: Worker mobile performance validation
+on:
+  push:
+    branches:
+      - main
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check worker syntax
+        run: node --check worker.js
+      - name: Check DASHBOARD_JS escaping and syntax
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const source = fs.readFileSync('worker.js','utf8');
+          const match = source.match(/const DASHBOARD_JS = ("(?:\\\\.|[^"\\\\])*");/s);
+          if (!match) throw new Error('DASHBOARD_JS string declaration not found');
+          const dashboard = JSON.parse(match[1]);
+          new Function(dashboard);
+          const required = ['loadMoreRows','scheduleResumeLoad','lastDataSignature','row-offscreen','data-rank'];
+          for (const item of required) if (!dashboard.includes(item)) throw new Error('Missing dashboard optimization: '+item);
+          console.log('DASHBOARD_JS escaping and syntax passed');
+          NODE
