@@ -2216,6 +2216,7 @@ async function announceEmleeModeratorChange(env, action, username) {
 /* =========================================================
    DASHBOARD DATA (Website Visit Quota Optimized)
 ========================================================= */
+let viewerCountCache = { videoId: "", value: 0, checkedAt: 0 };
 async function getDashboard(env) {
   await ensureModOverrideIdentityColumn(env);
   const videoId = getVideoId(env);
@@ -2231,13 +2232,18 @@ async function getDashboard(env) {
   let actualStartTime = cachedState?.actual_start_time || null;
   let concurrentViewers = 0;
   if (live && env.YOUTUBE_API_KEY) {
-    try {
-      const viewerResponse = await fetch("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&fields=" + encodeURIComponent("items(liveStreamingDetails(concurrentViewers))") + "&id=" + encodeURIComponent(videoId) + "&key=" + encodeURIComponent(env.YOUTUBE_API_KEY));
-      if (viewerResponse.ok) {
-        const viewerData = await viewerResponse.json();
-        concurrentViewers = Number(viewerData?.items?.[0]?.liveStreamingDetails?.concurrentViewers || 0);
-      } else console.error("YouTube concurrent viewer lookup failed", viewerResponse.status);
-    } catch (error) { console.error("YouTube concurrent viewer lookup failed", String(error?.message || error)); }
+    if (viewerCountCache.videoId === videoId && Date.now() - viewerCountCache.checkedAt < 60000) {
+      concurrentViewers = viewerCountCache.value;
+    } else {
+      try {
+        const viewerResponse = await fetch("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&fields=" + encodeURIComponent("items(liveStreamingDetails(concurrentViewers))") + "&id=" + encodeURIComponent(videoId) + "&key=" + encodeURIComponent(env.YOUTUBE_API_KEY));
+        if (viewerResponse.ok) {
+          const viewerData = await viewerResponse.json();
+          concurrentViewers = Number(viewerData?.items?.[0]?.liveStreamingDetails?.concurrentViewers || 0);
+          viewerCountCache = { videoId, value: concurrentViewers, checkedAt: Date.now() };
+        } else console.error("YouTube concurrent viewer lookup failed", viewerResponse.status);
+      } catch (error) { console.error("YouTube concurrent viewer lookup failed", String(error?.message || error)); }
+    }
   }
 
   // API കോളിന്റെ ആവൃത്തി കുറയ്ക്കാൻ സ്ട്രീം ഡീറ്റെയിൽസ് ലോക്കൽ ഡാറ്റയിൽ നിന്ന് എടുക്കുന്നു
