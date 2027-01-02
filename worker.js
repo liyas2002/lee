@@ -4066,6 +4066,68 @@ body::before{inset:-10%;background:radial-gradient(ellipse at 15% 4%,rgba(120,78
 .mobile-bottom-nav button small{font-size:9px;font-weight:750;letter-spacing:.2px}
 }
 @media(prefers-reduced-motion:reduce){.live-badge.live .live-dot{animation:none}.podium-card,.user-row{transition:none}}
+
+/* Compact mobile dashboard: tuned for a 390px viewport */
+@media(max-width:520px){
+  .app{width:calc(100% - 16px);padding:6px 0 66px}
+  .header{min-height:0;padding:0;margin:0 0 6px;gap:5px;align-items:center}
+  .brand{min-width:0}
+  .title{font-size:24px;line-height:1.05;letter-spacing:-.8px;margin:0}
+  .eyebrow,.created-by,.subtitle{display:none}
+  .header-actions{gap:4px;max-width:none;flex-wrap:nowrap}
+  .shop-open{min-height:27px;padding:0 7px;font-size:9px}
+  .viewer-login{min-height:27px;max-width:82px;padding:0 7px;font-size:8px;gap:4px}
+  .viewer-login svg{width:12px;height:12px;flex-basis:12px}
+  .viewer-login span{max-width:55px}
+  .live-badge{min-height:25px;padding:4px 6px;font-size:7px;gap:4px}
+  .mini-live-strip{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:5px 6px;margin:0 0 8px;border-radius:12px}
+  .mini-live-strip .stat-chip-icon{min-width:0;min-height:34px;display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:center;gap:3px;padding:3px 2px;border-radius:8px;font-size:7px;letter-spacing:0;text-transform:none;white-space:nowrap}
+  .mini-live-strip .stat-chip-icon svg{width:11px;height:11px;flex:0 0 11px}
+  .mini-live-strip .stat-chip-icon b{display:inline;width:auto;font-size:13px;line-height:1;text-align:left;letter-spacing:-.3px}
+  .mini-live-strip .mini-divider{display:none}
+  .mini-stream-title{grid-column:1/-1;min-width:0;width:100%;margin:0;padding:4px 2px 0;border-top:1px solid rgba(151,164,255,.1);font-size:9px;line-height:1.15}
+  .podium-section{margin:0 0 8px;padding:7px 7px 8px;border-radius:14px}
+  .podium-heading{margin:0 0 4px;font-size:9px;line-height:1.1;letter-spacing:.8px}
+  .podium-grid{min-height:0;gap:5px;padding:11px 1px 0;align-items:stretch}
+  .podium-card{min-height:132px!important;height:136px;justify-content:center;gap:2px;padding:5px 3px 7px!important;border-radius:11px}
+  .podium-card.second{min-height:132px!important}
+  .podium-card.first{height:144px;min-height:144px!important;transform:translateY(-3px)}
+  .podium-card.third{min-height:132px!important}
+  .podium-card .podium-bg{filter:blur(.6px) saturate(1.12)!important;opacity:.82!important;transform:scale(1.025)!important}
+  .podium-card .podium-glass{background:linear-gradient(180deg,rgba(5,9,24,.34),rgba(5,9,24,.78))!important}
+  .podium-card .podium-avatar{width:29px;height:29px;border-width:1px}
+  .podium-card.first .podium-avatar{width:35px;height:35px}
+  .podium-card .podium-crown{top:-15px!important}
+  .podium-card .podium-rank{font-size:8px;margin:0 0 1px}
+  .podium-card .podium-name{font-size:9px;line-height:1.1;margin:2px auto 1px}
+  .podium-card .podium-points{font-size:12px;line-height:1.05}
+  .podium-card .podium-label{font-size:7px;line-height:1;letter-spacing:.4px}
+  .mvp-card{min-height:36px;gap:7px;margin:0 0 8px;padding:5px 8px;border-radius:11px}
+  .mvp-kicker{font-size:8px;letter-spacing:.45px;white-space:nowrap}
+  .mvp-content{gap:5px;font-size:10px;line-height:1.1}
+  .mvp-content img{width:22px;height:22px}
+  .mvp-count{font-size:8px}
+  .mvp-empty{font-size:9px}
+  .board{padding:8px;border-radius:14px}
+  .board-head{margin-bottom:5px}
+  .board-title{font-size:12px}
+  .board-meta{font-size:8px}
+  #leaderboard .search-tools{margin:0 0 5px}
+  #leaderboard .search-tools input{height:29px;flex:1 1 100%;width:100%;padding:5px 9px;font-size:10px;border-radius:8px!important}
+  #leaderboard .board-tabs{display:flex;flex-wrap:nowrap;gap:3px;margin:0 0 6px;overflow:hidden}
+  #leaderboard .board-tabs button{flex:1 1 0;min-width:0;width:20%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 1px!important;border-radius:7px!important}
+  #leaderboard .board-tabs .tab-icon{min-width:0;font-size:13px;line-height:1}
+  #leaderboard .board-tabs .tab-label{font-size:7px;line-height:1;letter-spacing:-.2px}
+  .user-row{margin:4px 0;border-radius:10px!important;padding:7px!important}
+  .mobile-bottom-nav{left:8px;right:8px;bottom:calc(4px + env(safe-area-inset-bottom));height:52px;min-height:52px;gap:2px;padding:3px;border-radius:14px}
+  .mobile-bottom-nav button{min-height:44px;height:44px;gap:1px;border-radius:9px}
+  .mobile-bottom-nav button span{font-size:15px}
+  .mobile-bottom-nav button small{font-size:8px;line-height:1}
+  #liveActivityOverlay{z-index:10009}
+  .live-activity-popup{position:absolute!important;top:auto!important;bottom:61px!important;left:50%!important;right:auto!important;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:5px 8px;border-radius:10px;gap:5px}
+  .live-activity-avatar{width:18px;height:18px;flex-basis:18px}
+  .live-activity-user,.live-activity-message{font-size:9px}
+}
 </style>
 </head>
 <body>
