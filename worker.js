@@ -4124,7 +4124,7 @@ body::before{inset:-10%;background:radial-gradient(ellipse at 15% 4%,rgba(120,78
   .mobile-bottom-nav button span{font-size:15px}
   .mobile-bottom-nav button small{font-size:8px;line-height:1}
   #liveActivityOverlay{z-index:10009}
-  .live-activity-popup{position:absolute!important;top:auto!important;bottom:61px!important;left:50%!important;right:auto!important;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:5px 8px;border-radius:10px;gap:5px}
+  .live-activity-popup{position:absolute!important;top:auto!important;bottom:61px!important;left:0!important;right:0!important;margin:0 auto;width:max-content;max-width:calc(100vw - 24px);padding:5px 8px;border-radius:10px;gap:5px}
   .live-activity-avatar{width:18px;height:18px;flex-basis:18px}
   .live-activity-user,.live-activity-message{font-size:9px}
 }
