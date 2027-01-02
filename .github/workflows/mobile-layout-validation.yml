@@ -1,0 +1,33 @@
+name: Mobile layout validation
+on:
+  push:
+    branches:
+      - mobile-compact-390
+jobs:
+  syntax-and-390-css:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check worker syntax
+        run: node --check worker.js
+      - name: Check 390px mobile rules
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const s = fs.readFileSync('worker.js', 'utf8');
+          const checks = [
+            /@media\(max-width:520px\)[\s\S]*?\.mini-live-strip\{grid-template-columns:repeat\(3/,
+            /\.podium-card\.first\{height:144px/,
+            /\.podium-card \.podium-bg\{filter:blur\(\.6px\)/,
+            /#leaderboard \.board-tabs button\{flex:1 1 0/,
+            /\.mobile-bottom-nav\{[^}]*height:52px/,
+            /\.live-activity-popup\{[^}]*bottom:61px!important/
+          ];
+          for (const [i, re] of checks.entries()) {
+            if (!re.test(s)) throw new Error('390px mobile CSS assertion failed: ' + (i + 1));
+          }
+          console.log('390px mobile CSS assertions passed');
+          NODE
