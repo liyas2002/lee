@@ -22,7 +22,7 @@ jobs:
           const start = source.lastIndexOf(marker);
           if (start < 0) throw new Error('DASHBOARD_JS declaration not found');
           const tail = source.slice(start + marker.length);
-          const end = tail.indexOf('\\n\\n/* Emlee fast live-chat');
+          const end = tail.indexOf('\n\n/* Emlee fast live-chat');
           if (end < 0) throw new Error('DASHBOARD_JS source boundary not found');
           const encoded = tail.slice(0, end).trim().replace(/;$/, '');
           const dashboard = JSON.parse(encoded);
